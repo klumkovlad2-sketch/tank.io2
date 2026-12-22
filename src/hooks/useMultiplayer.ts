@@ -18,6 +18,11 @@ export interface MatchStartPayload {
   startedAt: number;
 }
 
+export type DraftServerEvent =
+  | Extract<ServerMessage, { type: 'draft:tank_sync' }>
+  | Extract<ServerMessage, { type: 'draft:fire' }>
+  | Extract<ServerMessage, { type: 'draft:pick_card' }>;
+
 export interface UseMultiplayerResult {
   connected: boolean;
   connecting: boolean;
@@ -50,6 +55,21 @@ export interface UseMultiplayerResult {
     detail: string,
     eventId?: string
   ) => void;
+  sendDraftTankSync: (pkt: {
+    tankId: string;
+    x: number;
+    y: number;
+    angle: number;
+    turretAngle: number;
+    hp: number;
+    shieldHp: number;
+    ammo: number;
+    reloading: boolean;
+    alive: boolean;
+  }) => void;
+  sendDraftFire: (tankId: string, angle: number, x: number, y: number) => void;
+  sendDraftPickCard: (tankId: string, cardId: number) => void;
+  setDraftEventHandler: (fn: ((ev: DraftServerEvent) => void) | null) => void;
   leaveRoom: () => void;
 }
 
@@ -68,6 +88,7 @@ export function useMultiplayer(): UseMultiplayerResult {
   const activeIdentityRef = useRef<PlayerJoinIdentity | null>(null);
   const activeRoomCodeRef = useRef<string | null>(null);
   const shouldAutoReconnectRef = useRef<boolean>(false);
+  const draftEventHandlerRef = useRef<((ev: DraftServerEvent) => void) | null>(null);
 
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -169,6 +190,11 @@ export function useMultiplayer(): UseMultiplayerResult {
               break;
             case 'coop:event':
               setLastCoopEvent(msg.event);
+              break;
+            case 'draft:tank_sync':
+            case 'draft:fire':
+            case 'draft:pick_card':
+              draftEventHandlerRef.current?.(msg);
               break;
             case 'error':
               setError(msg.message);
@@ -352,6 +378,48 @@ export function useMultiplayer(): UseMultiplayerResult {
     [sendMessage]
   );
 
+  const sendDraftTankSync = useCallback(
+    (pkt: {
+      tankId: string;
+      x: number;
+      y: number;
+      angle: number;
+      turretAngle: number;
+      hp: number;
+      shieldHp: number;
+      ammo: number;
+      reloading: boolean;
+      alive: boolean;
+    }) => {
+      if (!activeRoomCodeRef.current) return;
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'draft:tank_sync', ...pkt } satisfies ClientMessage));
+      }
+    },
+    []
+  );
+
+  const sendDraftFire = useCallback((tankId: string, angle: number, x: number, y: number) => {
+    if (!activeRoomCodeRef.current) return;
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'draft:fire', tankId, angle, x, y } satisfies ClientMessage));
+    }
+  }, []);
+
+  const sendDraftPickCard = useCallback(
+    (tankId: string, cardId: number) => {
+      if (!activeRoomCodeRef.current) return;
+      sendMessage({ type: 'draft:pick_card', tankId, cardId });
+    },
+    [sendMessage]
+  );
+
+  const setDraftEventHandler = useCallback((fn: ((ev: DraftServerEvent) => void) | null) => {
+    draftEventHandlerRef.current = fn;
+  }, []);
+
   const leaveRoom = useCallback(() => {
     activeRoomCodeRef.current = null;
     setRoom(null);
@@ -387,6 +455,10 @@ export function useMultiplayer(): UseMultiplayerResult {
     submitScore,
     finishPvp,
     sendCoopAction,
+    sendDraftTankSync,
+    sendDraftFire,
+    sendDraftPickCard,
+    setDraftEventHandler,
     leaveRoom,
   };
 }

@@ -1,7 +1,6 @@
 import type { CustomTankDesign, PresetAvatarId } from './playerMeta';
 import type { RogueliteHeroId } from './rogueliteHeroes';
 import type { TankClassId } from './tankClasses';
-import type { TournamentBracketSize } from './tournament';
 import type { Difficulty, MapSize, RogueliteMapSize } from './types';
 
 export type MultiplayerMode =
@@ -9,7 +8,7 @@ export type MultiplayerMode =
   | 'roguelite_race'
   | 'pvp_duel'
   | 'teams'
-  | 'tournament';
+  | 'draft_arena';
 
 export type RoomPhase = 'lobby' | 'playing' | 'finished';
 
@@ -51,7 +50,12 @@ export interface MultiplayerRoomConfig {
   scoreLimit: number;
   timeLimit: number;
   maxPlayers: number;
-  bracketSize: TournamentBracketSize;
+  draftSubMode?: '1v1' | '2v2' | '2v2v2' | '3v3' | '1v1v1' | '1v1v1v1';
+  draftFriendlyFire?: boolean;
+  draftWinsPerPoint?: number;
+  draftCardsPerDraft?: number;
+  draftOfferCount?: number;
+  draftMultiPickMode?: 'same_hand' | 'new_hand';
 }
 
 export type CoopActionKind =
@@ -164,6 +168,31 @@ export type ClientMessage =
       detail: string;
     }
   | {
+      type: 'draft:tank_sync';
+      tankId: string;
+      x: number;
+      y: number;
+      angle: number;
+      turretAngle: number;
+      hp: number;
+      shieldHp: number;
+      ammo: number;
+      reloading: boolean;
+      alive: boolean;
+    }
+  | {
+      type: 'draft:fire';
+      tankId: string;
+      angle: number;
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'draft:pick_card';
+      tankId: string;
+      cardId: number;
+    }
+  | {
       type: 'room:leave';
     }
   | {
@@ -201,6 +230,34 @@ export type ServerMessage =
       event: CoopActionEvent;
     }
   | {
+      type: 'draft:tank_sync';
+      senderId: string;
+      tankId: string;
+      x: number;
+      y: number;
+      angle: number;
+      turretAngle: number;
+      hp: number;
+      shieldHp: number;
+      ammo: number;
+      reloading: boolean;
+      alive: boolean;
+    }
+  | {
+      type: 'draft:fire';
+      senderId: string;
+      tankId: string;
+      angle: number;
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'draft:pick_card';
+      senderId: string;
+      tankId: string;
+      cardId: number;
+    }
+  | {
       type: 'error';
       code: string;
       message: string;
@@ -218,5 +275,10 @@ export const DEFAULT_MULTIPLAYER_CONFIG: MultiplayerRoomConfig = {
   scoreLimit: 5,
   timeLimit: 180,
   maxPlayers: 8,
-  bracketSize: 8,
+  draftSubMode: '1v1',
+  draftFriendlyFire: true,
+  draftWinsPerPoint: 2,
+  draftCardsPerDraft: 1,
+  draftOfferCount: 5,
+  draftMultiPickMode: 'new_hand',
 };

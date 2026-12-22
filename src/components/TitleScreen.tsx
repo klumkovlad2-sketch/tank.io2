@@ -3,7 +3,6 @@ import {
   Play,
   RotateCcw,
   Swords,
-  Trophy,
   Users,
   Compass,
   Settings,
@@ -17,7 +16,20 @@ import {
   Shuffle,
   Sliders,
   Wifi,
+  Layers,
+  Bot,
+  User,
+  Eye,
+  Flame,
 } from 'lucide-react';
+import {
+  createDefaultDraftSlots,
+  DraftMultiPickMode,
+  DraftSlotConfig,
+  DraftSubMode,
+  isDraftTeamMode,
+} from '../game/draftArenas';
+import { FFA_PALETTES, TEAM_PALETTES } from '../game/types';
 import {
   AppLanguage,
   CustomTankDesign,
@@ -60,6 +72,7 @@ interface TitleScreenProps {
   isFullscreen: boolean;
   onChangeConfig: (patch: Partial<GameConfig>) => void;
   onStart: () => void;
+  onStartDraft: (slots: DraftSlotConfig[]) => void;
   onStartNewRun: () => void;
   onContinueRun: () => void;
   onOpenHangar: () => void;
@@ -86,6 +99,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   isFullscreen,
   onChangeConfig,
   onStart,
+  onStartDraft,
   onStartNewRun,
   onContinueRun,
   onOpenHangar,
@@ -103,6 +117,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const activeTankSpec = getTankClass(config.tankClass);
   const [selectedCategory, setSelectedCategory] = useState<TankCategoryId>(
     activeTankSpec.category
+  );
+  const draftSubMode: DraftSubMode = config.draftSubMode ?? '2v2';
+  const [draftSlots, setDraftSlots] = useState<DraftSlotConfig[]>(() =>
+    createDefaultDraftSlots(draftSubMode, profile.nickname, config.difficulty)
   );
 
   const categoryTanks = useMemo(
@@ -129,7 +147,44 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const selectedHeroId: RogueliteHeroId = config.rogueliteHero ?? 'vanguard';
   const selectedHero = getRogueliteHero(selectedHeroId);
   const isRoguelite = config.mode === 'roguelite';
-  const isTournament = config.mode === 'tournament';
+  const isDraftArena = config.mode === 'draft_arena';
+
+  const handleSelectDraftSubMode = (sub: DraftSubMode) => {
+    onChangeConfig({ draftSubMode: sub });
+    setDraftSlots(createDefaultDraftSlots(sub, profile.nickname, config.difficulty));
+  };
+
+  const handleCycleSlotRole = (slotId: string) => {
+    setDraftSlots((prev) =>
+      prev.map((s) => {
+        if (s.slotId !== slotId) return s;
+        if (s.role === 'human') return { ...s, role: 'bot', name: `Бот-${s.slotId.slice(-1)}` };
+        if (s.role === 'bot') return { ...s, role: 'empty' };
+        return { ...s, role: 'human', name: profile.nickname || 'Командир' };
+      })
+    );
+  };
+
+  const handleCycleBotDiff = (slotId: string) => {
+    setDraftSlots((prev) =>
+      prev.map((s) => {
+        if (s.slotId !== slotId) return s;
+        const next: BotDifficulty =
+          s.botDifficulty === 'easy' ? 'medium' : s.botDifficulty === 'medium' ? 'hard' : 'easy';
+        return { ...s, botDifficulty: next };
+      })
+    );
+  };
+
+  const handleSetAllBotsSpectator = () => {
+    setDraftSlots((prev) =>
+      prev.map((s, idx) => ({
+        ...s,
+        role: 'bot',
+        name: ['Вектор', 'Граніт', 'Кобальт', 'Сапфір', 'Імпульс', 'Шторм'][idx % 6],
+      }))
+    );
+  };
 
   const handleSelectCategory = (catId: TankCategoryId) => {
     setSelectedCategory(catId);
@@ -146,8 +201,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const handleModeChange = (mode: GameMode) => {
     onChangeConfig({ mode });
   };
-
-  const bracketSize = config.tournamentBracketSize ?? 16;
 
   return (
     <div className="menu-vignette-overlay fixed inset-0 z-20 flex flex-col justify-between overflow-y-auto text-slate-100">
@@ -259,12 +312,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
         {/* Central Translucent Dark Card */}
         <div className="w-full rounded-2xl border border-slate-600/75 bg-slate-950/78 p-3 shadow-2xl backdrop-blur-md sm:p-4">
-          {/* Mode Tabs */}
-          <div className="mb-3 grid grid-cols-4 gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/80 p-1">
+          {/* Mode Tabs (4 Modes: Draft Arena, Roguelite, Teams, FFA) */}
+          <div className="mb-3 grid grid-cols-2 gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/80 p-1 sm:grid-cols-4">
             {(
               [
+                ['draft_arena', Layers, tr(lang, 'Драфт-Арена', 'Draft Arena'), 'text-amber-300'],
                 ['roguelite', Compass, tr(lang, 'Роглайт', 'Roguelite'), 'text-emerald-300'],
-                ['tournament', Trophy, tr(lang, 'Турнір', 'Tournament'), 'text-amber-300'],
                 ['teams', Users, tr(lang, 'Команди', 'Teams'), 'text-sky-300'],
                 ['ffa', Swords, tr(lang, 'FFA Бій', 'FFA'), 'text-rose-300'],
               ] as Array<[GameMode, typeof Compass, string, string]>
@@ -288,8 +341,280 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             })}
           </div>
 
-          {/* ROGUELITE SETUP */}
-          {isRoguelite ? (
+          {/* DRAFT ARENA LOBBY SETUP */}
+          {isDraftArena ? (
+            <div className="flex flex-col gap-2.5">
+              {/* Row 1: Format (with 1v1) + Target Points + Wins Per Point */}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div className="rounded-xl border border-slate-700/80 bg-slate-900/75 p-2">
+                  <div className="mb-1 text-[10px] font-extrabold uppercase text-slate-400">
+                    {tr(lang, 'Формат бою', 'Format')}
+                  </div>
+                  <div className="grid grid-cols-6 gap-1">
+                    {(['1v1', '2v2', '2v2v2', '3v3', '1v1v1', '1v1v1v1'] as DraftSubMode[]).map((sub) => (
+                      <button
+                        key={sub}
+                        type="button"
+                        onClick={() => handleSelectDraftSubMode(sub)}
+                        className={`rounded py-1 font-mono text-[9px] font-black transition ${
+                          draftSubMode === sub
+                            ? 'bg-amber-500 text-slate-950 shadow'
+                            : 'bg-slate-800 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {sub}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-700/80 bg-slate-900/75 p-2">
+                  <div className="mb-1 text-[10px] font-extrabold uppercase text-slate-400">
+                    {tr(lang, 'Очок до перемоги', 'Points to Win')}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {[3, 5, 7, 10].map((pts) => (
+                      <button
+                        key={pts}
+                        type="button"
+                        onClick={() => onChangeConfig({ draftTargetScore: pts })}
+                        className={`rounded py-1 font-mono text-[10px] font-black ${
+                          (config.draftTargetScore ?? 5) === pts
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {pts}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-700/80 bg-slate-900/75 p-2">
+                  <div className="mb-1 flex items-center justify-between text-[10px] font-extrabold uppercase text-slate-400">
+                    <span>{tr(lang, 'Перемог за 1 очко', 'Wins per Point')}</span>
+                    <span className="font-mono text-[9px] text-amber-300/90">
+                      {tr(lang, 'скидає чужі', 'resets others')}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    {[1, 2, 3, 4, 5].map((w) => (
+                      <button
+                        key={w}
+                        type="button"
+                        onClick={() => onChangeConfig({ draftWinsPerPoint: w })}
+                        className={`rounded py-1 font-mono text-[10px] font-black ${
+                          (config.draftWinsPerPoint ?? 2) === w
+                            ? 'bg-emerald-500 text-slate-950'
+                            : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {w}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Row 2: Cards per Draft + Offer Count + Multi-Pick Deck Mode + Friendly Fire */}
+              <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                <div className="rounded-xl border border-slate-700/80 bg-slate-900/75 p-2">
+                  <div className="mb-1 text-[10px] font-extrabold uppercase text-slate-400">
+                    {tr(lang, 'Карт за очко ворога', 'Cards per Point')}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {[1, 2, 3].map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => onChangeConfig({ draftCardsPerDraft: cnt })}
+                        className={`rounded py-1 font-mono text-[10px] font-black ${
+                          (config.draftCardsPerDraft ?? 1) === cnt
+                            ? 'bg-sky-500 text-slate-950'
+                            : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {cnt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-700/80 bg-slate-900/75 p-2">
+                  <div className="mb-1 text-[10px] font-extrabold uppercase text-slate-400">
+                    {tr(lang, 'Карт на вибір', 'Cards Offered')}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {[3, 4, 5, 6].map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => onChangeConfig({ draftOfferCount: cnt })}
+                        className={`rounded py-1 font-mono text-[10px] font-black ${
+                          (config.draftOfferCount ?? 5) === cnt
+                            ? 'bg-sky-500 text-slate-950'
+                            : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {cnt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-700/80 bg-slate-900/75 p-2">
+                  <div className="mb-1 text-[10px] font-extrabold uppercase text-slate-400">
+                    {tr(lang, 'Джерело карт', 'Multi-Pick Deck')}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {(
+                      [
+                        ['same_hand', tr(lang, 'З 1 колоди', '1 Deck')],
+                        ['new_hand', tr(lang, 'З різних', 'New Decks')],
+                      ] as Array<[DraftMultiPickMode, string]>
+                    ).map(([modeVal, lbl]) => (
+                      <button
+                        key={modeVal}
+                        type="button"
+                        onClick={() => onChangeConfig({ draftMultiPickMode: modeVal })}
+                        className={`rounded py-1 text-[9px] font-extrabold ${
+                          (config.draftMultiPickMode ?? 'new_hand') === modeVal
+                            ? 'bg-violet-500 text-white'
+                            : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-700/80 bg-slate-900/75 p-2">
+                  <div className="mb-1 text-[10px] font-extrabold uppercase text-slate-400">
+                    {tr(lang, 'Дружній вогонь', 'Friendly Fire')}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeConfig({
+                        draftFriendlyFire: !(config.draftFriendlyFire ?? true),
+                      })
+                    }
+                    className={`flex w-full items-center justify-center gap-1.5 rounded py-1 text-[10px] font-black ${
+                      (config.draftFriendlyFire ?? true)
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-emerald-600 text-white'
+                    }`}
+                  >
+                    <Flame className="h-3 w-3" />
+                    {(config.draftFriendlyFire ?? true)
+                      ? tr(lang, 'УВІМКНЕНО', 'ENABLED')
+                      : tr(lang, 'ВИМКНЕНО', 'DISABLED')}
+                  </button>
+                </div>
+              </div>
+
+              {/* Slots Configuration Grid */}
+              <div className="rounded-xl border border-slate-700/80 bg-slate-900/70 p-2.5">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] font-extrabold text-slate-200">
+                    {tr(
+                      lang,
+                      'Слоти арени (клік по ролі: Гравець / Бот / Пусто) · Рівний танк: 3 набої, 0 рикошетів',
+                      'Arena Slots (click role: Player / Bot / Empty) · Equal starter tank: 3 ammo, 0 ricochet'
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraftSlots(
+                          createDefaultDraftSlots(draftSubMode, profile.nickname, config.difficulty)
+                        )
+                      }
+                      className="rounded border border-slate-600 bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-200 hover:border-amber-400"
+                    >
+                      {tr(lang, 'Я + Боти', 'Me + Bots')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSetAllBotsSpectator}
+                      className="inline-flex items-center gap-1 rounded border border-sky-500/60 bg-sky-950/60 px-2 py-0.5 text-[10px] font-bold text-sky-200 hover:bg-sky-900/70"
+                    >
+                      <Eye className="h-3 w-3" />
+                      {tr(lang, 'Спостерігач (Тільки боти)', 'Spectator (All Bots)')}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                  {draftSlots.map((slot) => {
+                    const teamMode = isDraftTeamMode(draftSubMode);
+                    const pal = (teamMode ? TEAM_PALETTES : FFA_PALETTES)[slot.teamId % 4];
+                    return (
+                      <div
+                        key={slot.slotId}
+                        className="flex items-center justify-between gap-1.5 rounded-lg border bg-slate-950/80 px-2 py-1.5"
+                        style={{
+                          borderColor: slot.role === 'empty' ? '#334155' : `${pal.color}99`,
+                          opacity: slot.role === 'empty' ? 0.55 : 1,
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleCycleSlotRole(slot.slotId)}
+                          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                        >
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: pal.color }}
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1 text-[11px] font-extrabold text-white">
+                              {slot.role === 'human' ? (
+                                <User className="h-3 w-3 text-amber-300" />
+                              ) : slot.role === 'bot' ? (
+                                <Bot className="h-3 w-3 text-sky-300" />
+                              ) : null}
+                              <span className="truncate">
+                                {slot.role === 'empty'
+                                  ? tr(lang, 'Пустий слот', 'Empty Slot')
+                                  : slot.name}
+                              </span>
+                            </div>
+                            <div className="font-mono text-[9px] text-slate-400">
+                              {teamMode ? `${tr(lang, 'Команда', 'Team')} ${pal.name}` : `FFA #${slot.teamId + 1}`}
+                            </div>
+                          </div>
+                        </button>
+
+                        {slot.role === 'bot' && (
+                          <button
+                            type="button"
+                            onClick={() => handleCycleBotDiff(slot.slotId)}
+                            className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-black ${
+                              slot.botDifficulty === 'hard'
+                                ? 'bg-rose-600 text-white'
+                                : slot.botDifficulty === 'medium'
+                                  ? 'bg-amber-500 text-slate-950'
+                                  : 'bg-emerald-600 text-white'
+                            }`}
+                            title={tr(lang, 'Змінити складність бота', 'Cycle Bot Difficulty')}
+                          >
+                            {slot.botDifficulty === 'easy'
+                              ? tr(lang, 'Новачок', 'Easy')
+                              : slot.botDifficulty === 'medium'
+                                ? tr(lang, 'Стандарт', 'Std')
+                                : tr(lang, 'Ас', 'Ace')}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : isRoguelite ? (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_275px]">
               <div className="flex flex-col gap-2.5">
                 <div className="flex items-center justify-between">
@@ -508,84 +833,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 </div>
 
                 {/* Mode-Specific Parameters */}
-                {isTournament ? (
-                  <div className="grid grid-cols-1 gap-2 rounded-xl border border-amber-500/35 bg-slate-900/75 p-2.5 sm:grid-cols-3">
-                    <div>
-                      <div className="mb-1 text-[10px] font-bold uppercase text-slate-400">
-                        {tr(lang, 'Сітка (2ⁿ без пропусків)', 'Bracket (Strict 2ⁿ)')}
-                      </div>
-                      <div className="grid grid-cols-5 gap-1">
-                        {([2, 4, 8, 16, 32] as const).map((sz) => (
-                          <button
-                            key={sz}
-                            type="button"
-                            onClick={() => onChangeConfig({ tournamentBracketSize: sz })}
-                            className={`rounded py-1 font-mono text-[11px] font-extrabold ${
-                              bracketSize === sz
-                                ? 'bg-amber-500 text-slate-950'
-                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                            }`}
-                          >
-                            {sz}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="mb-1 text-[10px] font-bold uppercase text-slate-400">
-                        {tr(lang, 'Очки до перемоги', 'Points to Win')}
-                      </div>
-                      <div className="grid grid-cols-4 gap-1">
-                        {[1, 2, 3, 5].map((pts) => (
-                          <button
-                            key={pts}
-                            type="button"
-                            onClick={() => onChangeConfig({ tournamentTargetScore: pts })}
-                            className={`rounded py-1 font-mono text-[11px] font-extrabold ${
-                              (config.tournamentTargetScore ?? 2) === pts
-                                ? 'bg-amber-500 text-slate-950'
-                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                            }`}
-                          >
-                            {pts}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="mb-1 text-[10px] font-bold uppercase text-slate-400">
-                        {tr(lang, 'Участь гравця', 'Player Mode')}
-                      </div>
-                      <div className="grid grid-cols-2 gap-1">
-                        <button
-                          type="button"
-                          onClick={() => onChangeConfig({ tournamentAllBots: false })}
-                          className={`rounded py-1 text-[10px] font-extrabold ${
-                            !config.tournamentAllBots
-                              ? 'bg-emerald-500 text-slate-950'
-                              : 'bg-slate-800 text-slate-300'
-                          }`}
-                        >
-                          {tr(lang, 'Граю я', 'Play')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onChangeConfig({ tournamentAllBots: true })}
-                          className={`rounded py-1 text-[10px] font-extrabold ${
-                            config.tournamentAllBots
-                              ? 'bg-sky-500 text-slate-950'
-                              : 'bg-slate-800 text-slate-300'
-                          }`}
-                        >
-                          {tr(lang, 'Глядач', 'Watch')}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-700/80 bg-slate-900/75 p-2 sm:grid-cols-4">
+                <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-700/80 bg-slate-900/75 p-2 sm:grid-cols-4">
                     <div>
                       <div className="mb-1 text-[9px] font-bold uppercase text-slate-400">
                         {tr(lang, 'Складність', 'Difficulty')}
@@ -680,7 +928,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       </div>
                     </div>
                   </div>
-                )}
               </div>
 
               {/* Right: Selected Tank Live Preview */}
@@ -694,7 +941,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
 
         {/* BIG TACTICAL ACTION BUTTONS BELOW CARD */}
-        <div className="mt-3 grid w-full grid-cols-2 gap-2 sm:grid-cols-5">
+        <div className="mt-3 grid w-full grid-cols-2 gap-2 sm:grid-cols-4">
           {/* 1. GREEN: CONTINUE RUN */}
           <button
             type="button"
@@ -720,21 +967,29 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           {/* 2. BLUE: NEW RUN / START SELECTED MODE */}
           <button
             type="button"
-            onClick={isRoguelite ? onStartNewRun : onStart}
+            onClick={
+              isDraftArena
+                ? () => onStartDraft(draftSlots)
+                : isRoguelite
+                  ? onStartNewRun
+                  : onStart
+            }
             className="flex flex-col items-center justify-center rounded-xl border-2 border-sky-300 bg-gradient-to-b from-blue-500 to-blue-700 px-3 py-2.5 font-display text-xs font-extrabold text-white shadow-lg transition hover:brightness-110 active:scale-[0.98]"
           >
             <span className="flex items-center gap-1.5">
               <Play className="h-3.5 w-3.5 fill-current" />
-              {isRoguelite
-                ? tr(lang, 'НОВИЙ РАН', 'NEW RUN')
-                : isTournament
-                  ? tr(lang, `ТУРНІР (${bracketSize})`, `TOURNAMENT (${bracketSize})`)
+              {isDraftArena
+                ? tr(lang, 'СТАРТ ДРАФТУ', 'START DRAFT')
+                : isRoguelite
+                  ? tr(lang, 'НОВИЙ РАН', 'NEW RUN')
                   : tr(lang, 'ПОЧАТИ БІЙ', 'START BATTLE')}
             </span>
             <span className="mt-0.5 font-mono text-[9px] font-bold text-sky-100/90">
-              {isRoguelite
-                ? `${selectedHero.name} · ${config.seed}`
-                : activeTankSpec.short}
+              {isDraftArena
+                ? `${draftSubMode.toUpperCase()} · 350 карт · ${config.draftWinsPerPoint ?? 2} пер./очко`
+                : isRoguelite
+                  ? `${selectedHero.name} · ${config.seed}`
+                  : activeTankSpec.short}
             </span>
           </button>
 
@@ -751,38 +1006,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <span className="mt-0.5 font-mono text-[9px] font-bold text-teal-100/90">
               {mpRoomCode
                 ? `Кімната ${mpRoomCode}`
-                : tr(lang, 'Co-op · PvP · Турнір', 'Co-op · PvP · Tourney')}
+                : tr(lang, 'Драфт · Co-op · PvP', 'Draft · Co-op · PvP')}
             </span>
           </button>
 
-          {/* 4. RED: QUICK TOURNAMENT / CLASSIC SWITCH & LAUNCH */}
-          <button
-            type="button"
-            onClick={() => {
-              if (isRoguelite) {
-                onChangeConfig({ mode: 'tournament' });
-              } else {
-                onStart();
-              }
-            }}
-            className="flex flex-col items-center justify-center rounded-xl border-2 border-rose-300 bg-gradient-to-b from-rose-500 to-red-700 px-3 py-2.5 font-display text-xs font-extrabold text-white shadow-lg transition hover:brightness-110 active:scale-[0.98]"
-          >
-            <span className="flex items-center gap-1.5">
-              <Trophy className="h-3.5 w-3.5" />
-              {tr(lang, 'ТУРНІР / PVP', 'TOURNAMENT')}
-            </span>
-            <span className="mt-0.5 font-mono text-[9px] font-bold text-rose-100/90">
-              {isRoguelite
-                ? tr(lang, 'Сітка 2/4/8/16/32', '2/4/8/16/32 Bracket')
-                : tr(lang, 'Запустити зараз', 'Launch Match')}
-            </span>
-          </button>
-
-          {/* 5. AMBER/GOLD: HANGAR CUSTOMIZATION */}
+          {/* 4. AMBER/GOLD: HANGAR CUSTOMIZATION */}
           <button
             type="button"
             onClick={onOpenHangar}
-            className="col-span-2 flex flex-col items-center justify-center rounded-xl border-2 border-amber-300 bg-gradient-to-b from-amber-400 to-amber-600 px-3 py-2.5 font-display text-xs font-extrabold text-slate-950 shadow-lg transition hover:brightness-110 active:scale-[0.98] sm:col-span-1"
+            className="flex flex-col items-center justify-center rounded-xl border-2 border-amber-300 bg-gradient-to-b from-amber-400 to-amber-600 px-3 py-2.5 font-display text-xs font-extrabold text-slate-950 shadow-lg transition hover:brightness-110 active:scale-[0.98]"
           >
             <span className="flex items-center gap-1.5">
               <Wrench className="h-3.5 w-3.5" />

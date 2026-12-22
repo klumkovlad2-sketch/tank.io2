@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Maximize2, Smartphone } from 'lucide-react';
 import { CheatsModal } from './components/CheatsModal';
+import { DraftArenaHud } from './components/DraftArenaHud';
+import { DraftMatchModal } from './components/DraftMatchModal';
+import { DraftPickOverlay } from './components/DraftPickOverlay';
 import { GameHud } from './components/GameHud';
 import { HangarModal } from './components/HangarModal';
 import { MatchModal } from './components/MatchModal';
@@ -13,10 +16,20 @@ import { RogueliteModal } from './components/RogueliteModal';
 import { RunStatsModal } from './components/RunStatsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TouchControls } from './components/TouchControls';
-import { TournamentOverlay } from './components/TournamentOverlay';
 import { useMultiplayer } from './hooks/useMultiplayer';
 import { soundEngine } from './game/audio';
 import { setActiveCustomTankDesign } from './game/battlefieldArt';
+import {
+  DraftArenaEngine,
+  DraftHudSnapshot,
+  DraftMatchConfig,
+} from './game/draftArenaEngine';
+import {
+  createDefaultDraftSlots,
+  DraftMultiPickMode,
+  DraftSlotConfig,
+  DraftSubMode,
+} from './game/draftArenas';
 import { TankGameEngine } from './game/engine';
 import {
   AppSettings,
@@ -40,14 +53,6 @@ import { getRogueliteHero, ROGUELITE_HEROES, RogueliteHeroId } from './game/rogu
 import { generateRandomSeedCode } from './game/rng';
 import { TANK_CLASS_MAP, TankClassId } from './game/tankClasses';
 import {
-  createTournament,
-  getActiveTournamentMatch,
-  recordTournamentMatchResult,
-  simulateTournamentMatch,
-  TournamentBracketSize,
-  TournamentState,
-} from './game/tournament';
-import {
   GameConfig,
   GameState,
   HudSnapshot,
@@ -58,7 +63,7 @@ import {
 import { isAppFullscreen, toggleAppFullscreen } from './utils/fullscreen';
 
 const DEFAULT_CONFIG: GameConfig = {
-  mode: 'roguelite',
+  mode: 'draft_arena',
   rule: 'score',
   difficulty: 'medium',
   mapSize: 'medium',
@@ -73,9 +78,13 @@ const DEFAULT_CONFIG: GameConfig = {
   rogueliteHero: 'vanguard',
   rogueliteMapSize: 'standard',
   experimentalTanks: true,
-  tournamentTargetScore: 2,
-  tournamentBracketSize: 16,
-  tournamentAllBots: false,
+  draftSubMode: '1v1',
+  draftFriendlyFire: true,
+  draftTargetScore: 5,
+  draftWinsPerPoint: 2,
+  draftCardsPerDraft: 1,
+  draftOfferCount: 5,
+  draftMultiPickMode: 'new_hand',
 };
 
 function loadSavedConfig(): GameConfig {
@@ -84,16 +93,33 @@ function loadSavedConfig(): GameConfig {
     if (!raw) return DEFAULT_CONFIG;
     const parsed = JSON.parse(raw);
     const savedClass = parsed.tankClass as TankClassId;
-    const bSize = Number(parsed.tournamentBracketSize);
+    const validDraftSub: DraftSubMode[] = ['1v1', '2v2', '2v2v2', '3v3', '1v1v1', '1v1v1v1'];
+    const dSub = validDraftSub.includes(parsed.draftSubMode)
+      ? (parsed.draftSubMode as DraftSubMode)
+      : '1v1';
+    const dTarget = [3, 5, 7, 10].includes(Number(parsed.draftTargetScore))
+      ? Number(parsed.draftTargetScore)
+      : 5;
+    const dWinsPerPoint = [1, 2, 3, 4, 5].includes(Number(parsed.draftWinsPerPoint))
+      ? Number(parsed.draftWinsPerPoint)
+      : 2;
+    const dCardsPerDraft = [1, 2, 3].includes(Number(parsed.draftCardsPerDraft))
+      ? Number(parsed.draftCardsPerDraft)
+      : 1;
+    const dOfferCount = [3, 4, 5, 6].includes(Number(parsed.draftOfferCount))
+      ? Number(parsed.draftOfferCount)
+      : 5;
+    const dMultiPick: DraftMultiPickMode =
+      parsed.draftMultiPickMode === 'same_hand' ? 'same_hand' : 'new_hand';
     return {
       mode:
         parsed.mode === 'teams'
           ? 'teams'
-          : parsed.mode === 'tournament' || parsed.mode === 'lab'
-            ? 'tournament'
-            : parsed.mode === 'ffa'
-              ? 'ffa'
-              : 'roguelite',
+          : parsed.mode === 'ffa'
+            ? 'ffa'
+            : parsed.mode === 'roguelite'
+              ? 'roguelite'
+              : 'draft_arena',
       rule: parsed.rule === 'elimination' ? 'elimination' : 'score',
       difficulty:
         parsed.difficulty === 'easy' || parsed.difficulty === 'hard'
@@ -119,13 +145,13 @@ function loadSavedConfig(): GameConfig {
         ? parsed.rogueliteMapSize
         : 'standard') as RogueliteMapSize,
       experimentalTanks: parsed.experimentalTanks !== false,
-      tournamentTargetScore: [1, 2, 3, 5].includes(Number(parsed.tournamentTargetScore))
-        ? Number(parsed.tournamentTargetScore)
-        : 2,
-      tournamentBracketSize: ([2, 4, 8, 16, 32].includes(bSize)
-        ? bSize
-        : 16) as TournamentBracketSize,
-      tournamentAllBots: Boolean(parsed.tournamentAllBots),
+      draftSubMode: dSub,
+      draftFriendlyFire: parsed.draftFriendlyFire !== false,
+      draftTargetScore: dTarget,
+      draftWinsPerPoint: dWinsPerPoint,
+      draftCardsPerDraft: dCardsPerDraft,
+      draftOfferCount: dOfferCount,
+      draftMultiPickMode: dMultiPick,
     };
   } catch {
     return DEFAULT_CONFIG;
@@ -146,12 +172,18 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const classicEngineRef = useRef<TankGameEngine | null>(null);
   const rogueEngineRef = useRef<RogueliteEngine | null>(null);
+  const draftEngineRef = useRef<DraftArenaEngine | null>(null);
+  const pendingDraftRef = useRef<DraftMatchConfig | null>(null);
+  const lastDraftConfigRef = useRef<DraftMatchConfig | null>(null);
 
-  const [activeEngineKind, setActiveEngineKind] = useState<'classic' | 'roguelite'>('classic');
+  const [activeEngineKind, setActiveEngineKind] = useState<'classic' | 'roguelite' | 'draft'>(
+    'classic'
+  );
   const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
   const [config, setConfig] = useState<GameConfig>(loadSavedConfig);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [rgHud, setRgHud] = useState<RogueliteHudSnapshot | null>(null);
+  const [draftHud, setDraftHud] = useState<DraftHudSnapshot | null>(null);
 
   // Player meta, Hangar customization, Options, Saved Run & Mobile Layout
   const [profile, setProfile] = useState<PlayerProfile>(() => loadPlayerProfile());
@@ -191,21 +223,16 @@ export default function App() {
   const [rotateDismissed, setRotateDismissed] = useState<boolean>(false);
   const [isTouchUI, setIsTouchUI] = useState<boolean>(detectTouchDevice);
 
-  const [tournament, setTournament] = useState<TournamentState | null>(null);
-  const [tournamentPhase, setTournamentPhase] = useState<'bracket' | 'live' | 'champion'>('bracket');
-  const [tournamentLiveScore, setTournamentLiveScore] = useState<{ left: number; right: number }>({
-    left: 0,
-    right: 0,
-  });
-  const [tournamentSpeed2x, setTournamentSpeed2x] = useState<boolean>(false);
-
-  // Persist & apply audio/particle/AI debug settings
+  // Persist & apply audio/particle/AI debug/shield keybind settings
   useEffect(() => {
     soundEngine.setSfxVolume(settings.sfxVolume);
     soundEngine.setBgmVolume(settings.bgmVolume);
     classicEngineRef.current?.setParticleIntensity(settings.particleIntensity);
     classicEngineRef.current?.setShowAiRays(settings.showAiRays);
     rogueEngineRef.current?.setParticleIntensity(settings.particleIntensity);
+    draftEngineRef.current?.setParticleIntensity(settings.particleIntensity);
+    draftEngineRef.current?.setShowAiRays(settings.showAiRays);
+    draftEngineRef.current?.setShieldKey(settings.shieldKey);
   }, [settings]);
 
   // Keep saved roguelite run preview updated when progressing floors
@@ -261,7 +288,6 @@ export default function App() {
       if (
         (e.code === 'Space' || e.code === 'Enter') &&
         gameState === 'TITLE_MENU' &&
-        !tournament &&
         !profileModalOpen &&
         !hangarOpen &&
         !optionsOpen &&
@@ -307,7 +333,6 @@ export default function App() {
   }, [
     activeEngineKind,
     gameState,
-    tournament,
     profileModalOpen,
     profile.onboarded,
     hangarOpen,
@@ -332,7 +357,7 @@ export default function App() {
     };
   }, []);
 
-  // Lifecycle manager: mounts TankGameEngine for title/classic modes, RogueliteEngine for solo roguelite runs
+  // Lifecycle manager: mounts TankGameEngine, RogueliteEngine, or DraftArenaEngine
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -340,6 +365,8 @@ export default function App() {
     if (activeEngineKind === 'classic') {
       rogueEngineRef.current?.destroy();
       rogueEngineRef.current = null;
+      draftEngineRef.current?.destroy();
+      draftEngineRef.current = null;
 
       const engine = new TankGameEngine(
         canvas,
@@ -359,9 +386,11 @@ export default function App() {
         engine.destroy();
         classicEngineRef.current = null;
       };
-    } else {
+    } else if (activeEngineKind === 'roguelite') {
       classicEngineRef.current?.destroy();
       classicEngineRef.current = null;
+      draftEngineRef.current?.destroy();
+      draftEngineRef.current = null;
 
       const pending = pendingRogueliteRef.current;
       pendingRogueliteRef.current = null;
@@ -391,9 +420,87 @@ export default function App() {
         rg.destroy();
         rogueEngineRef.current = null;
       };
+    } else {
+      classicEngineRef.current?.destroy();
+      classicEngineRef.current = null;
+      rogueEngineRef.current?.destroy();
+      rogueEngineRef.current = null;
+
+      const subMode = config.draftSubMode ?? '1v1';
+      const fallbackCfg: DraftMatchConfig = {
+        subMode,
+        friendlyFire: config.draftFriendlyFire !== false,
+        targetScore: config.draftTargetScore ?? 5,
+        winsPerPoint: config.draftWinsPerPoint ?? 2,
+        cardsPerDraft: config.draftCardsPerDraft ?? 1,
+        offerCount: config.draftOfferCount ?? 5,
+        multiPickMode: config.draftMultiPickMode ?? 'new_hand',
+        slots: createDefaultDraftSlots(subMode, profile.nickname, config.difficulty),
+        seed: generateRandomSeedCode(),
+        graphicsMode: config.graphicsMode,
+        autoHullTurn: config.autoHullTurn,
+        localPlayerSlotId: 'slot_0',
+      };
+      const matchCfg = pendingDraftRef.current ?? fallbackCfg;
+      pendingDraftRef.current = null;
+      lastDraftConfigRef.current = matchCfg;
+
+      const de = new DraftArenaEngine(canvas, matchCfg, {
+        onHudUpdate: (snap) => setDraftHud(snap),
+        onStateChange: (nextState) => setGameState(nextState),
+        onMultiplayerLocalSync: (pkt) => {
+          if (matchCfg.isMultiplayer) mp.sendDraftTankSync(pkt);
+        },
+        onMultiplayerLocalFire: (tankId, angle, x, y) => {
+          if (matchCfg.isMultiplayer) mp.sendDraftFire(tankId, angle, x, y);
+        },
+        onMultiplayerPickCard: (tankId, cardId) => {
+          if (matchCfg.isMultiplayer) mp.sendDraftPickCard(tankId, cardId);
+        },
+      });
+      de.setParticleIntensity(settings.particleIntensity);
+      de.setShowAiRays(settings.showAiRays);
+      de.setShieldKey(settings.shieldKey);
+      draftEngineRef.current = de;
+      soundEngine.setMusicMood('combat');
+      return () => {
+        de.destroy();
+        draftEngineRef.current = null;
+      };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeEngineKind]);
+
+  // Forward WebSocket Draft Arena events directly to active DraftArenaEngine
+  useEffect(() => {
+    if (activeEngineKind !== 'draft') {
+      mp.setDraftEventHandler(null);
+      return;
+    }
+    mp.setDraftEventHandler((ev) => {
+      const eng = draftEngineRef.current;
+      if (!eng) return;
+      if (ev.type === 'draft:tank_sync') {
+        eng.applyRemoteTankState({
+          tankId: ev.tankId,
+          x: ev.x,
+          y: ev.y,
+          angle: ev.angle,
+          turretAngle: ev.turretAngle,
+          hp: ev.hp,
+          shieldHp: ev.shieldHp,
+          ammo: ev.ammo,
+          reloading: ev.reloading,
+          alive: ev.alive,
+        });
+      } else if (ev.type === 'draft:fire') {
+        eng.applyRemoteFire(ev.tankId, ev.angle, ev.x, ev.y);
+      } else if (ev.type === 'draft:pick_card') {
+        eng.pickDraftCard(ev.tankId, ev.cardId, true);
+      }
+    });
+    return () => mp.setDraftEventHandler(null);
+  }, [activeEngineKind, mp]);
 
   // Push live toggles (graphics mode, auto-turn, tank class) straight to active engines & root theme
   useEffect(() => {
@@ -404,6 +511,8 @@ export default function App() {
     rogueEngineRef.current?.setAutoHullTurn(config.autoHullTurn);
     rogueEngineRef.current?.setTankClass(config.tankClass);
     rogueEngineRef.current?.setHero(config.rogueliteHero ?? 'vanguard');
+    draftEngineRef.current?.setGraphicsMode(config.graphicsMode);
+    draftEngineRef.current?.setAutoHullTurn(config.autoHullTurn);
   }, [config.graphicsMode, config.autoHullTurn, config.tankClass, config.rogueliteHero]);
 
   // React to authoritative multiplayer match:started event
@@ -415,45 +524,47 @@ export default function App() {
     mpFinishedSentRef.current = false;
 
     const srvCfg = started.config;
-    if (srvCfg.mode === 'roguelite_coop' || srvCfg.mode === 'roguelite_race') {
+    if (srvCfg.mode === 'draft_arena') {
+      const subMode = srvCfg.draftSubMode ?? '2v2';
+      const baseSlots = createDefaultDraftSlots(subMode, profile.nickname, srvCfg.difficulty);
+      const roomPlayers = mp.room?.players ?? [];
+      let mySlotId: string | null = null;
+      const slots: DraftSlotConfig[] = baseSlots.map((slot, idx) => {
+        const rp = roomPlayers[idx];
+        if (rp) {
+          if (rp.playerId === mp.playerId) mySlotId = slot.slotId;
+          return {
+            ...slot,
+            role: 'human',
+            name: rp.nickname,
+            remotePlayerId: rp.playerId === mp.playerId ? null : rp.playerId,
+          };
+        }
+        return {
+          ...slot,
+          role: 'bot',
+          remotePlayerId: null,
+        };
+      });
+      const isHost = Boolean(mp.room && mp.room.hostId === mp.playerId);
+      launchDraftArena({
+        subMode,
+        friendlyFire: srvCfg.draftFriendlyFire !== false,
+        targetScore: Math.max(3, Math.min(10, srvCfg.scoreLimit || 5)),
+        winsPerPoint: Math.max(1, Math.min(5, srvCfg.draftWinsPerPoint ?? 2)),
+        cardsPerDraft: Math.max(1, Math.min(3, srvCfg.draftCardsPerDraft ?? 1)),
+        offerCount: Math.max(3, Math.min(6, srvCfg.draftOfferCount ?? 5)),
+        multiPickMode: srvCfg.draftMultiPickMode === 'same_hand' ? 'same_hand' : 'new_hand',
+        slots,
+        seed: started.seed,
+        graphicsMode: config.graphicsMode,
+        autoHullTurn: config.autoHullTurn,
+        localPlayerSlotId: mySlotId,
+        isMultiplayer: true,
+        isMultiplayerHost: isHost,
+      });
+    } else if (srvCfg.mode === 'roguelite_coop' || srvCfg.mode === 'roguelite_race') {
       launchRogueliteRun(started.seed, config.rogueliteHero ?? 'vanguard', srvCfg.rogueliteMapSize);
-    } else if (srvCfg.mode === 'tournament') {
-      const nextCfg: GameConfig = {
-        ...config,
-        mode: 'tournament',
-        difficulty: srvCfg.difficulty,
-        tournamentBracketSize: srvCfg.bracketSize,
-        tournamentTargetScore: Math.max(1, Math.min(5, srvCfg.scoreLimit)),
-        tournamentAllBots: false,
-      };
-      setConfig(nextCfg);
-      const tScore = Math.max(1, Math.min(5, srvCfg.scoreLimit));
-      if (activeEngineKind !== 'classic') {
-        setActiveEngineKind('classic');
-        window.setTimeout(() => {
-          const nextTour = createTournament({
-            targetScore: tScore,
-            bracketSize: srvCfg.bracketSize,
-            allBots: false,
-            playerClass: nextCfg.tankClass,
-            difficulty: srvCfg.difficulty,
-          });
-          setTournament(nextTour);
-          setTournamentPhase('bracket');
-          setGameState('PAUSED');
-        }, 40);
-      } else {
-        const nextTour = createTournament({
-          targetScore: tScore,
-          bracketSize: srvCfg.bracketSize,
-          allBots: false,
-          playerClass: nextCfg.tankClass,
-          difficulty: srvCfg.difficulty,
-        });
-        setTournament(nextTour);
-        setTournamentPhase('bracket');
-        setGameState('PAUSED');
-      }
     } else {
       const isTeams = srvCfg.mode === 'teams';
       const matchCfg: GameConfig = {
@@ -466,7 +577,6 @@ export default function App() {
         playerName: profile.nickname,
       };
       setConfig(matchCfg);
-      setTournament(null);
       if (activeEngineKind !== 'classic') {
         setActiveEngineKind('classic');
         window.setTimeout(() => classicEngineRef.current?.startMatch(matchCfg), 40);
@@ -530,8 +640,26 @@ export default function App() {
         mp.submitScore(hud.playerScore, hud.playerKills, hud.playerDeaths);
         mp.finishPvp(hud.playerScore, hud.playerKills, hud.playerDeaths, isWin);
       }
+    } else if (activeEngineKind === 'draft' && draftHud) {
+      const localP = draftHud.participants.find((p) => p.isLocalHuman);
+      if (localP && (now - lastMpSyncAtRef.current >= 950 || gameState === 'GAME_OVER')) {
+        lastMpSyncAtRef.current = now;
+        mp.syncProgress({
+          kills: localP.kills,
+          deaths: localP.deaths,
+          hp: Math.max(0, Math.round(localP.hp)),
+          maxHp: Math.max(1, Math.round(localP.maxHp)),
+          alive: localP.alive,
+          score: localP.score,
+          artifacts: localP.cardIds.length,
+        });
+      }
+      if (localP && gameState === 'GAME_OVER' && !mpFinishedSentRef.current) {
+        mpFinishedSentRef.current = true;
+        mp.submitScore(localP.score, localP.kills, localP.deaths);
+      }
     }
-  }, [activeEngineKind, rgHud, hud, gameState, mp, profile.nickname]);
+  }, [activeEngineKind, rgHud, hud, draftHud, gameState, mp, profile.nickname]);
 
   // Keep canvas insets compact so the battlefield fills the screen
   useEffect(() => {
@@ -546,6 +674,9 @@ export default function App() {
     }
     if (activeEngineKind === 'roguelite' && rogueEngineRef.current) {
       rogueEngineRef.current.setInsets(isLandPhone ? 36 : 44, isPortraitMobile ? 112 : 6);
+    }
+    if (activeEngineKind === 'draft' && draftEngineRef.current) {
+      draftEngineRef.current.setInsets(isLandPhone ? 42 : 52, isPortraitMobile ? 114 : 6);
     }
   }, [gameState, isTouchUI, settings.forceTouchControls, isPortraitMobile, activeEngineKind]);
 
@@ -592,89 +723,6 @@ export default function App() {
     saveMobileLayout(next);
   };
 
-  const startNewTournament = () => {
-    const nextTour = createTournament({
-      targetScore: config.tournamentTargetScore ?? 2,
-      bracketSize: config.tournamentBracketSize ?? 16,
-      allBots: Boolean(config.tournamentAllBots),
-      playerClass: config.tankClass,
-      difficulty: config.difficulty,
-    });
-    setTournament(nextTour);
-    setTournamentPhase('bracket');
-    setTournamentLiveScore({ left: 0, right: 0 });
-    setTournamentSpeed2x(false);
-    setGameState('PAUSED');
-    classicEngineRef.current?.setTimeScale(1);
-    soundEngine.setMusicMood('menu');
-  };
-
-  const launchActiveTournamentMatch = (tour: TournamentState) => {
-    const match = getActiveTournamentMatch(tour);
-    if (!match) return;
-    setTournamentLiveScore({ left: 0, right: 0 });
-    setTournamentSpeed2x(false);
-    setTournamentPhase('live');
-    soundEngine.setMusicMood('combat');
-
-    const startNow = () => {
-      classicEngineRef.current?.startTournamentMatch({
-        leftClass: match.leftClass,
-        rightClass: match.rightClass,
-        leftIsPlayer: match.leftIsPlayer,
-        rightIsPlayer: match.rightIsPlayer,
-        targetScore: tour.targetScore,
-        arenaIndex: match.arenaIndex,
-        difficulty: config.difficulty,
-        onScore: (l, r) => setTournamentLiveScore({ left: l, right: r }),
-        onComplete: (winnerSide, l, r) => {
-          setTournament((prev) => {
-            if (!prev) return prev;
-            const updated = recordTournamentMatchResult(prev, winnerSide, l, r);
-            setTournamentPhase(updated.champion ? 'champion' : 'bracket');
-            return updated;
-          });
-          setTournamentSpeed2x(false);
-          soundEngine.setMusicMood('menu');
-        },
-      });
-    };
-
-    if (activeEngineKind !== 'classic') {
-      setActiveEngineKind('classic');
-      window.setTimeout(startNow, 30);
-    } else {
-      startNow();
-    }
-  };
-
-  const handleSimulateTournamentMatch = () => {
-    if (!tournament) return;
-    const match = getActiveTournamentMatch(tournament);
-    if (!match) return;
-    const sim = simulateTournamentMatch(match, tournament.targetScore);
-    const updated = recordTournamentMatchResult(
-      tournament,
-      sim.winnerSide,
-      sim.leftScore,
-      sim.rightScore
-    );
-    classicEngineRef.current?.pauseGame();
-    classicEngineRef.current?.setTimeScale(1);
-    setTournamentSpeed2x(false);
-    setTournament(updated);
-    setTournamentPhase(updated.champion ? 'champion' : 'bracket');
-    soundEngine.setMusicMood('menu');
-  };
-
-  const handleToggleTournamentSpeed = () => {
-    setTournamentSpeed2x((prev) => {
-      const next = !prev;
-      classicEngineRef.current?.setTimeScale(next ? 2 : 1);
-      return next;
-    });
-  };
-
   const launchRogueliteRun = (
     seedToUse: string,
     heroIdToUse: RogueliteHeroId,
@@ -683,7 +731,6 @@ export default function App() {
     soundEngine.unlock();
     setCheatsOpen(false);
     setRunStatsOpen(false);
-    setTournament(null);
 
     const heroSpec = getRogueliteHero(heroIdToUse);
     const mapSizeToUse = mapSizeOverride ?? config.rogueliteMapSize ?? 'standard';
@@ -714,21 +761,55 @@ export default function App() {
     }
   };
 
+  const launchDraftArena = (matchCfg: DraftMatchConfig) => {
+    soundEngine.unlock();
+    setCheatsOpen(false);
+    setRunStatsOpen(false);
+    lastDraftConfigRef.current = matchCfg;
+
+    if (activeEngineKind === 'draft' && draftEngineRef.current) {
+      draftEngineRef.current.initMatch(matchCfg);
+      soundEngine.setMusicMood('combat');
+    } else {
+      pendingDraftRef.current = matchCfg;
+      setActiveEngineKind('draft');
+    }
+  };
+
+  const handleStartDraft = (slots: DraftSlotConfig[]) => {
+    const subMode = config.draftSubMode ?? '1v1';
+    const firstHuman = slots.find((s) => s.role === 'human');
+    const normalizedSlots = slots.map((s) =>
+      s.role === 'human' && (!s.name || s.name === 'Гравець')
+        ? { ...s, name: profile.nickname || 'Командир' }
+        : s
+    );
+    launchDraftArena({
+      subMode,
+      friendlyFire: config.draftFriendlyFire !== false,
+      targetScore: config.draftTargetScore ?? 5,
+      winsPerPoint: config.draftWinsPerPoint ?? 2,
+      cardsPerDraft: config.draftCardsPerDraft ?? 1,
+      offerCount: config.draftOfferCount ?? 5,
+      multiPickMode: config.draftMultiPickMode ?? 'new_hand',
+      slots: normalizedSlots,
+      seed: generateRandomSeedCode(),
+      graphicsMode: config.graphicsMode,
+      autoHullTurn: config.autoHullTurn,
+      localPlayerSlotId: firstHuman ? firstHuman.slotId : null,
+    });
+  };
+
   const handleStart = () => {
     soundEngine.unlock();
     setCheatsOpen(false);
     setRunStatsOpen(false);
-    if (config.mode === 'roguelite') {
+    if (config.mode === 'draft_arena') {
+      const subMode = config.draftSubMode ?? '1v1';
+      handleStartDraft(createDefaultDraftSlots(subMode, profile.nickname, config.difficulty));
+    } else if (config.mode === 'roguelite') {
       launchRogueliteRun(config.seed, config.rogueliteHero ?? 'vanguard');
-    } else if (config.mode === 'tournament') {
-      if (activeEngineKind !== 'classic') {
-        setActiveEngineKind('classic');
-        window.setTimeout(() => startNewTournament(), 30);
-      } else {
-        startNewTournament();
-      }
     } else {
-      setTournament(null);
       const matchCfg: GameConfig = { ...config, playerName: profile.nickname };
       if (activeEngineKind !== 'classic') {
         setActiveEngineKind('classic');
@@ -755,7 +836,6 @@ export default function App() {
 
   const handleStartWithCheats = () => {
     soundEngine.unlock();
-    setTournament(null);
     const nextCfg: GameConfig = { ...config, mode: 'roguelite' };
     setConfig(nextCfg);
     if (activeEngineKind === 'roguelite' && rogueEngineRef.current) {
@@ -786,8 +866,6 @@ export default function App() {
 
   const handleReturnToMenu = () => {
     const wasRoguelite = activeEngineKind === 'roguelite';
-    setTournament(null);
-    setTournamentSpeed2x(false);
     setCheatsOpen(false);
     setRunStatsOpen(false);
     setOptionsOpen(false);
@@ -813,6 +891,8 @@ export default function App() {
   const handleTouchInput = (next: TouchInputState) => {
     if (activeEngineKind === 'roguelite') {
       rogueEngineRef.current?.setTouchInput(next);
+    } else if (activeEngineKind === 'draft') {
+      draftEngineRef.current?.setTouchInput(next);
     } else {
       classicEngineRef.current?.setTouchInput(next);
     }
@@ -830,7 +910,7 @@ export default function App() {
   const showTouchControls =
     (isTouchUI || settings.forceTouchControls) &&
     gameState === 'PLAYING' &&
-    !(tournament && tournament.allBots);
+    !(activeEngineKind === 'draft' && (draftHud?.isSpectator || draftHud?.phase === 'DRAFT'));
 
   return (
     <main
@@ -846,13 +926,14 @@ export default function App() {
         ref={canvasRef}
         onClick={() => {
           if (activeEngineKind === 'roguelite') rogueEngineRef.current?.handleCanvasClick();
+          else if (activeEngineKind === 'draft') draftEngineRef.current?.handleCanvasClick();
           else classicEngineRef.current?.handleCanvasClick();
         }}
         className="block h-full w-full touch-none"
       />
 
       {/* New Main Menu over Live Battle Backdrop */}
-      {gameState === 'TITLE_MENU' && !tournament && (
+      {gameState === 'TITLE_MENU' && (
         <TitleScreen
           config={config}
           profile={profile}
@@ -864,6 +945,7 @@ export default function App() {
           isFullscreen={isFullscreen}
           onChangeConfig={handlePatchConfig}
           onStart={handleStart}
+          onStartDraft={handleStartDraft}
           onStartNewRun={handleStartNewRun}
           onContinueRun={handleContinueRun}
           onOpenHangar={() => setHangarOpen(true)}
@@ -895,7 +977,7 @@ export default function App() {
       )}
 
       {/* Classic Arena HUD */}
-      {activeEngineKind === 'classic' && !tournament && gameState === 'PLAYING' && hud && (
+      {activeEngineKind === 'classic' && gameState === 'PLAYING' && hud && (
         <GameHud
           hud={hud}
           muted={muted}
@@ -908,29 +990,6 @@ export default function App() {
           onToggleAutoTurn={handleToggleAutoTurn}
           onPause={() => classicEngineRef.current?.pauseGame()}
           onNewMap={() => classicEngineRef.current?.regenerateMapKeepingScores()}
-        />
-      )}
-
-      {/* Tournament Overlay */}
-      {activeEngineKind === 'classic' && tournament && (
-        <TournamentOverlay
-          tournament={tournament}
-          phase={tournamentPhase}
-          liveScore={tournamentLiveScore}
-          speed2x={tournamentSpeed2x}
-          graphicsMode={config.graphicsMode}
-          playerNickname={profile.nickname}
-          onStartMatch={() => launchActiveTournamentMatch(tournament)}
-          onSimulateMatch={handleSimulateTournamentMatch}
-          onToggleSpeed={handleToggleTournamentSpeed}
-          onOpenBracket={() => {
-            classicEngineRef.current?.pauseGame();
-            classicEngineRef.current?.setTimeScale(1);
-            setTournamentSpeed2x(false);
-            setTournamentPhase('bracket');
-          }}
-          onRestartTournament={startNewTournament}
-          onExitMenu={handleReturnToMenu}
         />
       )}
 
@@ -967,6 +1026,34 @@ export default function App() {
           onUseConsumable={() => rogueEngineRef.current?.useConsumable()}
         />
       )}
+
+      {/* Draft Arena HUD & Post-Round Card Draft Overlay */}
+      {activeEngineKind === 'draft' && gameState === 'PLAYING' && draftHud && (
+        <DraftArenaHud
+          hud={draftHud}
+          lang={settings.language}
+          muted={muted}
+          isFullscreen={isFullscreen}
+          onToggleMute={handleToggleMute}
+          onToggleFullscreen={handleToggleFullscreen}
+          onToggleSpeed={() => draftEngineRef.current?.toggleTimeScale()}
+          onPause={() => draftEngineRef.current?.pause()}
+        />
+      )}
+      {activeEngineKind === 'draft' &&
+        gameState === 'PLAYING' &&
+        draftHud &&
+        draftHud.phase === 'DRAFT' && (
+          <DraftPickOverlay
+            hud={draftHud}
+            lang={settings.language}
+            showExactStats={settings.showExactCardStats}
+            onToggleExactStats={() =>
+              handlePatchSettings({ showExactCardStats: !settings.showExactCardStats })
+            }
+            onPickCard={(tankId, cardId) => draftEngineRef.current?.pickDraftCard(tankId, cardId)}
+          />
+        )}
 
       {/* Horizontal Suggestion Overlay on Portrait Phones */}
       {gameState === 'PLAYING' && isPortraitMobile && !rotateDismissed && !mobileEditMode && (
@@ -1021,7 +1108,6 @@ export default function App() {
 
       {/* Classic Pause / Game Over */}
       {activeEngineKind === 'classic' &&
-        !tournament &&
         !optionsOpen &&
         (gameState === 'PAUSED' || gameState === 'GAME_OVER') &&
         hud && (
@@ -1058,6 +1144,35 @@ export default function App() {
             }}
             onOpenOptions={() => setOptionsOpen(true)}
             onOpenCheats={() => setCheatsOpen(true)}
+            onMenu={handleReturnToMenu}
+          />
+        )}
+
+      {/* Draft Arena Pause / Victory Modal */}
+      {activeEngineKind === 'draft' &&
+        !optionsOpen &&
+        (gameState === 'PAUSED' || gameState === 'GAME_OVER') &&
+        draftHud && (
+          <DraftMatchModal
+            state={gameState}
+            hud={draftHud}
+            lang={settings.language}
+            onResume={() => draftEngineRef.current?.resume()}
+            onRestart={() => {
+              const prev = lastDraftConfigRef.current;
+              if (prev) {
+                launchDraftArena({
+                  ...prev,
+                  seed: generateRandomSeedCode(),
+                });
+              } else {
+                const subMode = config.draftSubMode ?? '2v2';
+                handleStartDraft(
+                  createDefaultDraftSlots(subMode, profile.nickname, config.difficulty)
+                );
+              }
+            }}
+            onOpenOptions={() => setOptionsOpen(true)}
             onMenu={handleReturnToMenu}
           />
         )}

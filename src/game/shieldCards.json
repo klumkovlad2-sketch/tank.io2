@@ -1,0 +1,453 @@
+[
+  {
+    "id": 301,
+    "enName": "ECHO",
+    "uaName": "Відлуння",
+    "rarity": "rare",
+    "icon": "echo",
+    "description": "Після щита автоматично спрацьовує другий блок через 0.4с",
+    "effect": { "blockCdAddSec": 0.5, "flags": ["shield_echo"] }
+  },
+  {
+    "id": 302,
+    "enName": "SHIELDS UP",
+    "uaName": "Щити вгору",
+    "rarity": "uncommon",
+    "icon": "shields_up",
+    "description": "Останній набій у магазині миттєво вмикає щит",
+    "effect": { "maxHpPct": 0.2, "flags": ["shield_last_ammo"] }
+  },
+  {
+    "id": 303,
+    "enName": "ABYSSAL COUNTDOWN",
+    "uaName": "Безодня",
+    "rarity": "epic",
+    "icon": "abyss",
+    "description": "Стоячи на місці, накопичуєш темну енергію, що періодично вмикає щит і притягує ворогів",
+    "effect": { "moveSpeedPct": -0.1, "flags": ["shield_abyssal"] }
+  },
+  {
+    "id": 304,
+    "enName": "REFRESH",
+    "uaName": "Оновлення",
+    "rarity": "rare",
+    "icon": "refresh",
+    "description": "Влучання по ворогу миттєво скидає КД щита",
+    "effect": { "damagePct": -0.15, "flags": ["shield_refresh_on_hit"] }
+  },
+  {
+    "id": 305,
+    "enName": "DEFENDER",
+    "uaName": "Захисник",
+    "rarity": "common",
+    "icon": "defender",
+    "description": "Прискорене відновлення щита та посилений корпус",
+    "effect": { "blockCdPct": -0.3, "maxHpPct": 0.15 }
+  },
+  {
+    "id": 306,
+    "enName": "TELEPORT",
+    "uaName": "Телепорт",
+    "rarity": "rare",
+    "icon": "teleport",
+    "description": "Щит миттєво телепортує танк вперед у напрямку башти",
+    "effect": { "blockCdPct": -0.25, "flags": ["shield_teleport"] }
+  },
+  {
+    "id": 307,
+    "enName": "SHIELD CHARGE",
+    "uaName": "Таранний щит",
+    "rarity": "rare",
+    "icon": "charge",
+    "description": "Щит запускає швидкий ривок, наприкінці якого спрацьовує другий блок",
+    "effect": { "blockCdAddSec": 0.25, "flags": ["shield_charge"] }
+  },
+  {
+    "id": 308,
+    "enName": "EMPOWER",
+    "uaName": "Підсилення",
+    "rarity": "epic",
+    "icon": "empower",
+    "description": "Після блоку постріл отримує +50% Швидкості, +40% Урону і переносить ефекти щита в точку влучання",
+    "effect": { "flags": ["shield_empower"] }
+  },
+  {
+    "id": 309,
+    "enName": "BOMBS AWAY",
+    "uaName": "Бомбардування",
+    "rarity": "uncommon",
+    "icon": "bombs",
+    "description": "Під час активації щита скидає під себе 6 маленьких бомб",
+    "effect": { "blockCdAddSec": 0.3, "flags": ["shield_bombs_away"] }
+  },
+  {
+    "id": 310,
+    "enName": "OVERPOWER",
+    "uaName": "Перевантаження",
+    "rarity": "uncommon",
+    "icon": "overpower",
+    "description": "Щит завдає ворогам навколо 15% від твого Max HP",
+    "effect": { "maxHpPct": 0.2, "flags": ["shield_overpower"] }
+  },
+  {
+    "id": 311,
+    "enName": "SAW",
+    "uaName": "Циркулярка",
+    "rarity": "rare",
+    "icon": "saw",
+    "description": "Навколо танка на 2с з'являється пилка (до 100 шкоди при контакті)",
+    "effect": { "blockCdAddSec": 0.35, "flags": ["shield_saw"] }
+  },
+  {
+    "id": 312,
+    "enName": "RADAR SHOT",
+    "uaName": "Радарний постріл",
+    "rarity": "uncommon",
+    "icon": "radar",
+    "description": "Активація щита автоматично стріляє у ворогів у радіусі 250px",
+    "effect": { "blockCdAddSec": 0.25, "flags": ["shield_radar_shot"] }
+  },
+  {
+    "id": 313,
+    "enName": "EMP",
+    "uaName": "ЕМІ-Імпульс",
+    "rarity": "uncommon",
+    "icon": "emp",
+    "description": "Щит випускає кільце снарядів, що сповільнюють ворогів на 50%",
+    "effect": { "flags": ["shield_emp"] }
+  },
+  {
+    "id": 314,
+    "enName": "STATIC FIELD",
+    "uaName": "Статичне поле",
+    "rarity": "uncommon",
+    "icon": "static",
+    "description": "Створює електричну зону, що сповільнює ворогів і б'є струмом",
+    "effect": { "blockCdAddSec": 0.25, "flags": ["shield_static_field"] }
+  },
+  {
+    "id": 315,
+    "enName": "SUPERNOVA",
+    "uaName": "Наднова",
+    "rarity": "epic",
+    "icon": "supernova",
+    "description": "Гравітаційне поле затягує ворогів усередину й через 1с оглушує їх",
+    "effect": { "blockCdAddSec": 0.75, "flags": ["shield_supernova"] }
+  },
+  {
+    "id": 316,
+    "enName": "HEALING FIELD",
+    "uaName": "Поле лікування",
+    "rarity": "uncommon",
+    "icon": "heal",
+    "description": "Щит створює стаціонарну зону, що лікує тебе та союзників",
+    "effect": { "maxHpPct": 0.2, "blockCdAddSec": 0.25, "flags": ["shield_healing_field"] }
+  },
+  {
+    "id": 317,
+    "enName": "SHOCKWAVE",
+    "uaName": "Ударна хвиля",
+    "rarity": "common",
+    "icon": "shockwave",
+    "description": "Сильно відштовхує ворогів та їхні кулі від тебе при блоці",
+    "effect": { "flags": ["shield_shockwave"] }
+  },
+  {
+    "id": 318,
+    "enName": "IMPLODE",
+    "uaName": "Імплозія",
+    "rarity": "uncommon",
+    "icon": "implode",
+    "description": "Різко притягує ворогів до танка при активації щита",
+    "effect": { "flags": ["shield_implode"] }
+  },
+  {
+    "id": 319,
+    "enName": "FROST SLAM",
+    "uaName": "Крижаний удар",
+    "rarity": "uncommon",
+    "icon": "frost",
+    "description": "Сповільнює всіх ворогів поруч (−45%) на 2.5с",
+    "effect": { "maxHpPct": 0.2, "blockCdAddSec": 0.25, "flags": ["shield_frost_slam"] }
+  },
+  {
+    "id": 320,
+    "enName": "SILENCE",
+    "uaName": "Німота",
+    "rarity": "rare",
+    "icon": "silence",
+    "description": "Блокує стрільбу та щит ворогів поблизу на 1.5с",
+    "effect": { "blockCdAddSec": 0.3, "flags": ["shield_silence"] }
+  },
+  {
+    "id": 321,
+    "enName": "REFLECTOR",
+    "uaName": "Відбивач",
+    "rarity": "rare",
+    "icon": "reflector",
+    "description": "+150% урону й швидкості ворожим кулям, відбитим твоїм щитом",
+    "effect": { "flags": ["shield_reflector_150"] }
+  },
+  {
+    "id": 322,
+    "enName": "QUICK BLOCK",
+    "uaName": "Швидкий блок",
+    "rarity": "common",
+    "icon": "quick",
+    "description": "Миттєве відновлення щита ціною легшої броні",
+    "effect": { "blockCdPct": -0.4, "maxHpPct": -0.15 }
+  },
+  {
+    "id": 323,
+    "enName": "IRON DOME",
+    "uaName": "Залізний купол",
+    "rarity": "uncommon",
+    "icon": "dome",
+    "description": "Тривалість активного щита збільшується на +60%",
+    "effect": { "blockDurPct": 0.6, "blockCdAddSec": 0.4 }
+  },
+  {
+    "id": 324,
+    "enName": "SCAVENGER BLOCK",
+    "uaName": "Барахольщик",
+    "rarity": "common",
+    "icon": "scavenger",
+    "description": "Заблокована куля миттєво повертає +1 патрон у магазин",
+    "effect": { "flags": ["shield_scavenger_ammo"] }
+  },
+  {
+    "id": 325,
+    "enName": "VAMPIRIC SHIELD",
+    "uaName": "Вампірський щит",
+    "rarity": "uncommon",
+    "icon": "vamp",
+    "description": "Кожна заблокована куля лікує тебе на +12 HP",
+    "effect": { "flags": ["shield_vampiric"] }
+  },
+  {
+    "id": 326,
+    "enName": "FORTRESS PLATE",
+    "uaName": "Бронепластина",
+    "rarity": "common",
+    "icon": "fortress",
+    "description": "Масивне підсилення корпусу танка",
+    "effect": { "maxHpPct": 0.45, "blockCdAddSec": 0.2 }
+  },
+  {
+    "id": 327,
+    "enName": "DASH SHIELD",
+    "uaName": "Маневровий щит",
+    "rarity": "common",
+    "icon": "dash",
+    "description": "Дає +40% швидкості руху на 1.5с після активації блоку",
+    "effect": { "flags": ["shield_dash_boost"] }
+  },
+  {
+    "id": 328,
+    "enName": "SMOKE SCREEN",
+    "uaName": "Димова завіса",
+    "rarity": "common",
+    "icon": "smoke",
+    "description": "Блок залишає густу хмару диму на 3с, приховуючи танк",
+    "effect": { "flags": ["shield_smoke_screen"] }
+  },
+  {
+    "id": 329,
+    "enName": "MINE DROPPER",
+    "uaName": "Мінер",
+    "rarity": "uncommon",
+    "icon": "mine",
+    "description": "Блок кидає під тебе 1 потужну контактну міну",
+    "effect": { "blockCdAddSec": 0.3, "flags": ["shield_mine_dropper"] }
+  },
+  {
+    "id": 330,
+    "enName": "MIRROR IMAGE",
+    "uaName": "Дзеркальний клон",
+    "rarity": "rare",
+    "icon": "mirror",
+    "description": "Блок створює голограму-приманку на 2с, що відволікає ботів і ракети",
+    "effect": { "flags": ["shield_mirror_image"] }
+  },
+  {
+    "id": 331,
+    "enName": "THORN SHIELD",
+    "uaName": "Шипи",
+    "rarity": "uncommon",
+    "icon": "thorn",
+    "description": "Успішний блок випускає 4 гострі шипи в різні боки",
+    "effect": { "flags": ["shield_thorns"] }
+  },
+  {
+    "id": 332,
+    "enName": "GRAVITY REPULSE",
+    "uaName": "Відштовхувач",
+    "rarity": "common",
+    "icon": "repulse",
+    "description": "Збільшує радіус відкидання ворогів при блоці на +80%",
+    "effect": { "flags": ["shield_shockwave", "shield_repulse_80"] }
+  },
+  {
+    "id": 333,
+    "enName": "PHASE BLINK",
+    "uaName": "Фазовий стрибок",
+    "rarity": "rare",
+    "icon": "phase",
+    "description": "Блок дає невразливість на 0.35с — проходь крізь лазери та пили",
+    "effect": { "blockCdAddSec": 0.5, "flags": ["shield_phase_blink"] }
+  },
+  {
+    "id": 334,
+    "enName": "OVERCLOCK",
+    "uaName": "Розгін",
+    "rarity": "uncommon",
+    "icon": "overclock",
+    "description": "Блок миттєво прискорює поточну перезарядку зброї на +60%",
+    "effect": { "flags": ["shield_overclock_reload"] }
+  },
+  {
+    "id": 335,
+    "enName": "LASER WARD",
+    "uaName": "Лазерний бар'єр",
+    "rarity": "rare",
+    "icon": "laser_ward",
+    "description": "Блок на 1.2с створює короткий обертовий лазер перед баштою",
+    "effect": { "flags": ["shield_laser_ward"] }
+  },
+  {
+    "id": 336,
+    "enName": "MAGNET FIELD",
+    "uaName": "Магнітне поле",
+    "rarity": "rare",
+    "icon": "magnet",
+    "description": "Притягує та зупиняє ворожі кулі на 0.8с, а потім розкидає їх",
+    "effect": { "flags": ["shield_magnet_field"] }
+  },
+  {
+    "id": 337,
+    "enName": "ACID MIST",
+    "uaName": "Кислотний туман",
+    "rarity": "uncommon",
+    "icon": "acid",
+    "description": "Залишає токсичну хмару в зоні блоку (15 HP/с)",
+    "effect": { "flags": ["shield_acid_mist"] }
+  },
+  {
+    "id": 338,
+    "enName": "CRYO ARMOR",
+    "uaName": "Кріо-броня",
+    "rarity": "common",
+    "icon": "cryo_armor",
+    "description": "Кожен блок дає +25 тимчасового синього щита на 3с",
+    "effect": { "flags": ["shield_cryo_armor"] }
+  },
+  {
+    "id": 339,
+    "enName": "TURRET GUARD",
+    "uaName": "Турельний щит",
+    "rarity": "epic",
+    "icon": "turret",
+    "description": "Блок ставить маленьку стаціонарну турель на 3с",
+    "effect": { "blockCdAddSec": 0.6, "flags": ["shield_turret_guard"] }
+  },
+  {
+    "id": 340,
+    "enName": "DUAL LAYER",
+    "uaName": "Два шари",
+    "rarity": "rare",
+    "icon": "dual",
+    "description": "Дозволяє тримати 2 заряди щита підряд",
+    "effect": { "blockCdAddSec": 0.5, "flags": ["shield_dual_layer"] }
+  },
+  {
+    "id": 341,
+    "enName": "HEAVY COUNTER",
+    "uaName": "Важка контратака",
+    "rarity": "rare",
+    "icon": "counter",
+    "description": "Наступний постріл після успішного блоку гарантовано критує (×2 Урон)",
+    "effect": { "flags": ["shield_heavy_counter"] }
+  },
+  {
+    "id": 342,
+    "enName": "KINETIC BURST",
+    "uaName": "Кінетичний вибух",
+    "rarity": "epic",
+    "icon": "kinetic",
+    "description": "Чим більше куль заблоковано щитом, тим сильніший вибух в кінці блоку",
+    "effect": { "flags": ["shield_kinetic_burst"] }
+  },
+  {
+    "id": 343,
+    "enName": "EMERGENCY SAVE",
+    "uaName": "Аварійний щит",
+    "rarity": "epic",
+    "icon": "emergency",
+    "description": "Щит спрацьовує автоматично при отриманні смертельного урону (раз на раунд)",
+    "effect": { "blockCdAddSec": 1.0, "flags": ["shield_emergency_save"] }
+  },
+  {
+    "id": 344,
+    "enName": "WIDE BARRIER",
+    "uaName": "Широкий бар'єр",
+    "rarity": "common",
+    "icon": "wide",
+    "description": "Розмір кільця щита збільшується на +50%",
+    "effect": { "blockSizePct": 0.5 }
+  },
+  {
+    "id": 345,
+    "enName": "TINY FRAME",
+    "uaName": "Компактний щит",
+    "rarity": "common",
+    "icon": "tiny",
+    "description": "Швидкий компактний щит для агресивної гри",
+    "effect": { "blockCdPct": -0.35, "blockSizePct": -0.25 }
+  },
+  {
+    "id": 346,
+    "enName": "PYRO NOVA",
+    "uaName": "Вогняна нова",
+    "rarity": "uncommon",
+    "icon": "pyro",
+    "description": "Підпалює всіх ворогів навколо тебе при блоці (DoT на 3с)",
+    "effect": { "flags": ["shield_pyro_nova"] }
+  },
+  {
+    "id": 347,
+    "enName": "CHAIN ZAP",
+    "uaName": "Ланцюговий розряд",
+    "rarity": "rare",
+    "icon": "chain_zap",
+    "description": "Блок б'є блискавкою найближчого ворога й перестрибує на ще 2 цілі",
+    "effect": { "flags": ["shield_chain_zap"] }
+  },
+  {
+    "id": 348,
+    "enName": "ALLY AEGIS",
+    "uaName": "Щит напарника",
+    "rarity": "uncommon",
+    "icon": "ally_aegis",
+    "description": "У командному режимі дає такий самий щит найближчому союзнику",
+    "isTeamOnly": true,
+    "effect": { "flags": ["shield_ally_aegis"] }
+  },
+  {
+    "id": 349,
+    "enName": "RELOAD GUARD",
+    "uaName": "Авто-блок",
+    "rarity": "common",
+    "icon": "reload_guard",
+    "description": "Коли починається перезарядка магазину, на 0.5с вмикається захист",
+    "effect": { "flags": ["shield_reload_guard"] }
+  },
+  {
+    "id": 350,
+    "enName": "TITAN CORE",
+    "uaName": "Ядро Титана",
+    "rarity": "epic",
+    "icon": "titan",
+    "description": "Колосальна броня та гігантське кільце щита ціною маневреності",
+    "effect": { "maxHpPct": 0.7, "blockSizePct": 0.35, "moveSpeedPct": -0.15, "blockCdAddSec": 0.4 }
+  }
+]

@@ -1,9 +1,10 @@
 import React from 'react';
-import { Monitor, Volume2, Sliders, Smartphone, Eye, X, Check, Radar } from 'lucide-react';
+import { Monitor, Volume2, Sliders, Smartphone, Eye, X, Check, Radar, Shield } from 'lucide-react';
 import {
   AppSettings,
   MinimapSizeOption,
   ParticleIntensity,
+  ShieldKeyOption,
   tr,
 } from '../game/playerMeta';
 import { GraphicsMode } from '../game/tankClasses';
@@ -203,6 +204,26 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                   ))}
                 </div>
               </div>
+              <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-slate-800 pt-2.5">
+                <div>
+                  <div className="text-xs font-semibold text-slate-200">
+                    {tr(lang, 'Точні цифри на картах (Драфт-Арена)', 'Exact Card Stat Numbers (Draft Arena)')}
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    {tr(
+                      lang,
+                      'Увімкнено: точні % та секунди · Вимкнено: якісні описи (як у ROUNDS)',
+                      'On: exact % and seconds · Off: qualitative labels (ROUNDS style)'
+                    )}
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.showExactCardStats}
+                  onChange={(e) => onChangeSettings({ showExactCardStats: e.target.checked })}
+                  className="h-4 w-4 accent-emerald-500"
+                />
+              </label>
             </div>
           </section>
 
@@ -262,6 +283,46 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
             </div>
 
             <div className="space-y-2.5">
+              {/* PC Shield Keybind for Draft Arena */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-2.5">
+                <div className="flex items-center gap-2">
+                  <Shield className="h-4 w-4 text-sky-400" />
+                  <div>
+                    <div className="text-xs font-semibold text-slate-200">
+                      {tr(lang, 'Клавіша щита (ПК · Драфт-Арена)', 'Shield Key (PC · Draft Arena)')}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      {tr(
+                        lang,
+                        'Універсальний блок снарядів (можна змінити у будь-який момент)',
+                        'Universal projectile block (changeable anytime)'
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      ['shift', 'Shift'],
+                      ['rmb', tr(lang, 'ПКМ', 'RMB')],
+                      ['e', 'E'],
+                    ] as Array<[ShieldKeyOption, string]>
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => onChangeSettings({ shieldKey: val })}
+                      className={`rounded-lg border px-2.5 py-1 font-mono text-[11px] font-extrabold transition ${
+                        settings.shieldKey === val
+                          ? 'border-sky-400 bg-sky-500/25 text-sky-200'
+                          : 'border-slate-700 bg-slate-800 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <label className="flex cursor-pointer items-center justify-between gap-3">
                 <div>
                   <div className="text-xs font-semibold text-slate-200">

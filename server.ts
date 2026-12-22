@@ -21,7 +21,6 @@ import type {
 import type { PresetAvatarId } from './src/game/playerMeta.ts';
 import type { RogueliteHeroId } from './src/game/rogueliteHeroes.ts';
 import type { TankClassId } from './src/game/tankClasses.ts';
-import type { TournamentBracketSize } from './src/game/tournament.ts';
 import type { Difficulty, MapSize, RogueliteMapSize } from './src/game/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -35,12 +34,13 @@ const VALID_MODES = new Set<MultiplayerMode>([
   'roguelite_race',
   'pvp_duel',
   'teams',
-  'tournament',
+  'draft_arena',
 ]);
+const VALID_DRAFT_SUBMODES = new Set(['1v1', '2v2', '2v2v2', '3v3', '1v1v1', '1v1v1v1']);
+const VALID_DRAFT_MULTI_MODES = new Set(['same_hand', 'new_hand']);
 const VALID_MAP_SIZES = new Set<MapSize>(['small', 'medium', 'large']);
 const VALID_RG_SIZES = new Set<RogueliteMapSize>(['compact', 'standard', 'operation']);
 const VALID_DIFFICULTIES = new Set<Difficulty>(['easy', 'medium', 'hard']);
-const VALID_BRACKETS = new Set<TournamentBracketSize>([2, 4, 8, 16, 32]);
 const VALID_AVATARS = new Set<PresetAvatarId>([
   'tank',
   'shield',
@@ -151,8 +151,23 @@ function sanitizeConfig(
   if (typeof patch.maxPlayers === 'number' && Number.isFinite(patch.maxPlayers)) {
     next.maxPlayers = Math.max(2, Math.min(16, Math.round(patch.maxPlayers)));
   }
-  if (patch.bracketSize && VALID_BRACKETS.has(patch.bracketSize)) {
-    next.bracketSize = patch.bracketSize;
+  if (patch.draftSubMode && VALID_DRAFT_SUBMODES.has(patch.draftSubMode)) {
+    next.draftSubMode = patch.draftSubMode;
+  }
+  if (typeof patch.draftFriendlyFire === 'boolean') {
+    next.draftFriendlyFire = patch.draftFriendlyFire;
+  }
+  if (typeof patch.draftWinsPerPoint === 'number' && Number.isFinite(patch.draftWinsPerPoint)) {
+    next.draftWinsPerPoint = Math.max(1, Math.min(5, Math.round(patch.draftWinsPerPoint)));
+  }
+  if (typeof patch.draftCardsPerDraft === 'number' && Number.isFinite(patch.draftCardsPerDraft)) {
+    next.draftCardsPerDraft = Math.max(1, Math.min(4, Math.round(patch.draftCardsPerDraft)));
+  }
+  if (typeof patch.draftOfferCount === 'number' && Number.isFinite(patch.draftOfferCount)) {
+    next.draftOfferCount = Math.max(2, Math.min(8, Math.round(patch.draftOfferCount)));
+  }
+  if (patch.draftMultiPickMode && VALID_DRAFT_MULTI_MODES.has(patch.draftMultiPickMode)) {
+    next.draftMultiPickMode = patch.draftMultiPickMode;
   }
   return next;
 }
@@ -335,14 +350,19 @@ function handleClientMessage(ws: WebSocket, session: ClientSession, msg: ClientM
       removePlayerFromCurrentRoom(ws, session);
       const roomCode = generateRoomCode();
       const defaultCfg: MultiplayerRoomConfig = {
-        mode: 'roguelite_coop',
+        mode: 'draft_arena',
         mapSize: 'medium',
         rogueliteMapSize: 'standard',
         difficulty: 'medium',
         scoreLimit: 5,
         timeLimit: 180,
         maxPlayers: 8,
-        bracketSize: 8,
+        draftSubMode: '1v1',
+        draftWinsPerPoint: 2,
+        draftCardsPerDraft: 1,
+        draftOfferCount: 5,
+        draftMultiPickMode: 'new_hand',
+        draftFriendlyFire: true,
       };
       const config = sanitizeConfig(defaultCfg, msg.config);
       const hostPlayer = createPlayerRecord(
@@ -665,6 +685,75 @@ function handleClientMessage(ws: WebSocket, session: ClientSession, msg: ClientM
 
       broadcastRoom(room, { type: 'coop:event', roomCode: room.roomCode, event });
       broadcastRoomState(room);
+      return;
+    }
+
+    case 'draft:tank_sync': {
+      if (!session.roomCode) return;
+      const room = rooms.get(session.roomCode);
+      if (!room || room.phase !== 'playing') return;
+      const out: ServerMessage = {
+        type: 'draft:tank_sync',
+        senderId: session.playerId,
+        tankId: String(msg.tankId || '').slice(0, 32),
+        x: Number(msg.x) || 0,
+        y: Number(msg.y) || 0,
+        angle: Number(msg.angle) || 0,
+        turretAngle: Number(msg.turretAngle) || 0,
+        hp: Number(msg.hp) || 0,
+        shieldHp: Number(msg.shieldHp) || 0,
+        ammo: Math.max(0, Math.min(30, Math.round(Number(msg.ammo) || 0))),
+        reloading: Boolean(msg.reloading),
+        alive: Boolean(msg.alive),
+      };
+      const raw = JSON.stringify(out);
+      for (const [pid, sock] of room.sockets.entries()) {
+        if (pid !== session.playerId && sock.readyState === WebSocket.OPEN) {
+          sock.send(raw);
+        }
+      }
+      return;
+    }
+
+    case 'draft:fire': {
+      if (!session.roomCode) return;
+      const room = rooms.get(session.roomCode);
+      if (!room || room.phase !== 'playing') return;
+      const out: ServerMessage = {
+        type: 'draft:fire',
+        senderId: session.playerId,
+        tankId: String(msg.tankId || '').slice(0, 32),
+        angle: Number(msg.angle) || 0,
+        x: Number(msg.x) || 0,
+        y: Number(msg.y) || 0,
+      };
+      const raw = JSON.stringify(out);
+      for (const [pid, sock] of room.sockets.entries()) {
+        if (pid !== session.playerId && sock.readyState === WebSocket.OPEN) {
+          sock.send(raw);
+        }
+      }
+      return;
+    }
+
+    case 'draft:pick_card': {
+      if (!session.roomCode) return;
+      const room = rooms.get(session.roomCode);
+      if (!room || room.phase !== 'playing') return;
+      const cardId = Math.round(Number(msg.cardId) || 0);
+      if (cardId < 1 || cardId > 300) return;
+      const out: ServerMessage = {
+        type: 'draft:pick_card',
+        senderId: session.playerId,
+        tankId: String(msg.tankId || '').slice(0, 32),
+        cardId,
+      };
+      const raw = JSON.stringify(out);
+      for (const [pid, sock] of room.sockets.entries()) {
+        if (pid !== session.playerId && sock.readyState === WebSocket.OPEN) {
+          sock.send(raw);
+        }
+      }
       return;
     }
   }

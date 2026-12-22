@@ -76,8 +76,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
             <p className="text-xs text-slate-400">
               {tr(
                 lang,
-                'Оберіть позивний та емблему для арени й турнірної таблиці',
-                'Pick your callsign and emblem for battles and tournament brackets'
+                'Оберіть позивний та емблему для боїв і Драфт-Арени',
+                'Pick your callsign and emblem for battles and Draft Arena'
               )}
             </p>
           </div>

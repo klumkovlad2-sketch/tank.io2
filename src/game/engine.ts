@@ -45,7 +45,6 @@ import {
   drawDetailedTank,
   paintBattlefieldFloor,
 } from './battlefieldArt';
-import { TOURNAMENT_ARENAS } from './tournamentArenas';
 
 const POWERUP_TYPES: PowerUpType[] = ['shield', 'speed', 'triple', 'rapid', 'laser', 'mega'];
 
@@ -173,10 +172,6 @@ export class TankGameEngine {
   private timeScale = 1;
   private particleScale = 1;
   private showAiRays = false;
-  private tournamentArenaIndex = 0;
-  private tournamentSpawns: { left: { x: number; y: number }; right: { x: number; y: number } } | null = null;
-  private onTournamentScore?: (leftScore: number, rightScore: number) => void;
-  private onTournamentComplete?: (winnerSide: 'left' | 'right', leftScore: number, rightScore: number) => void;
 
   public setParticleIntensity(level: ParticleIntensity): void {
     this.particleScale = level === 'low' ? 0.35 : level === 'medium' ? 0.65 : 1;
@@ -390,9 +385,6 @@ export class TankGameEngine {
   }
 
   private getGridDimensions(): { cols: number; rows: number } {
-    if (this.config.mode === 'tournament') {
-      return { cols: 12, rows: 7 };
-    }
     const isPortrait = this.viewHeight > this.viewWidth * 1.12;
     switch (this.config.mapSize) {
       case 'small':
@@ -651,103 +643,6 @@ export class TankGameEngine {
     this.timeScale = Math.max(0.5, Math.min(3, scale));
   }
 
-  public startTournamentMatch(opts: {
-    leftClass: TankClassId;
-    rightClass: TankClassId;
-    leftIsPlayer: boolean;
-    rightIsPlayer: boolean;
-    targetScore: number;
-    arenaIndex: number;
-    difficulty: GameConfig['difficulty'];
-    onScore?: (leftScore: number, rightScore: number) => void;
-    onComplete: (winnerSide: 'left' | 'right', leftScore: number, rightScore: number) => void;
-  }): void {
-    soundEngine.unlock();
-    this.timeScale = 1;
-    this.tournamentArenaIndex = opts.arenaIndex;
-    this.onTournamentScore = opts.onScore;
-    this.onTournamentComplete = opts.onComplete;
-
-    this.config = {
-      ...this.config,
-      mode: 'tournament',
-      rule: 'elimination',
-      targetScore: Math.max(1, opts.targetScore),
-      difficulty: opts.difficulty,
-      experimentalTanks: true,
-      tankClass: opts.leftIsPlayer ? opts.leftClass : opts.rightIsPlayer ? opts.rightClass : this.config.tankClass,
-    };
-
-    this.state = 'PLAYING';
-    this.roundNumber = 1;
-    this.matchTime = 0;
-    this.roundBanner = null;
-    this.roundEndTimer = 0;
-    this.winnerId = null;
-    this.winnerName = null;
-    this.winnerColor = null;
-    this.winnerIsPlayerTeam = false;
-    this.bullets = [];
-    this.laserBeams = [];
-    this.acidPuddles = [];
-    this.orbitalStrikes = [];
-    this.deployedTurrets = [];
-    this.alliedMinions = [];
-    this.slashArcs = [];
-    this.pierceHits.clear();
-    this.powerUps = [];
-    this.particles = [];
-    this.floatingTexts = [];
-    this.keys.clear();
-    this.mouseFireQueued = false;
-
-    const arenaDef = TOURNAMENT_ARENAS[opts.arenaIndex % TOURNAMENT_ARENAS.length];
-    const built = arenaDef.build();
-    this.maze = built.maze;
-    this.tournamentSpawns = { left: built.leftSpawn, right: built.rightSpawn };
-    this.buildStaticLayers();
-    this.recomputeTransform();
-
-    this.teamScores.clear();
-    this.teamScores.set(0, { score: 0, kills: 0, deaths: 0, friendlyHits: 0 });
-    this.teamScores.set(1, { score: 0, kills: 0, deaths: 0, friendlyHits: 0 });
-
-    const leftSpec = getTankClass(opts.leftClass);
-    const rightSpec = getTankClass(opts.rightClass);
-
-    this.tanks = [
-      this.createTank({
-        id: 'tour_left',
-        name: opts.leftIsPlayer ? `Ви (${leftSpec.short})` : leftSpec.short,
-        isPlayer: opts.leftIsPlayer,
-        teamId: 0,
-        color: '#2563EB',
-        darkColor: '#1D4ED8',
-        x: built.leftSpawn.x,
-        y: built.leftSpawn.y,
-        angle: 0,
-        tankClass: opts.leftClass,
-      }),
-      this.createTank({
-        id: 'tour_right',
-        name: opts.rightIsPlayer ? `Ви (${rightSpec.short})` : rightSpec.short,
-        isPlayer: opts.rightIsPlayer,
-        teamId: 1,
-        color: '#DC2626',
-        darkColor: '#B91C1C',
-        x: built.rightSpawn.x,
-        y: built.rightSpawn.y,
-        angle: Math.PI,
-        tankClass: opts.rightClass,
-      }),
-    ];
-
-    this.spawnPowerUp();
-    this.lastTimestamp = performance.now();
-    this.callbacks.onGameStateChange(this.state);
-    this.emitHud();
-  }
-
   public regenerateMapKeepingScores(): void {
     if (this.state !== 'PLAYING' && this.state !== 'PAUSED') return;
     soundEngine.unlock();
@@ -781,27 +676,14 @@ export class TankGameEngine {
   public returnToMenu(): void {
     this.keys.clear();
     this.timeScale = 1;
-    this.tournamentSpawns = null;
-    this.onTournamentScore = undefined;
-    this.onTournamentComplete = undefined;
     this.setupDemoMatch();
   }
 
   private buildNewArena(resetScores: boolean): void {
-    if (this.config.mode === 'tournament' && this.tournamentSpawns) {
-      // Keep the prepared symmetric arena for the entire tournament match
-      const arenaDef = TOURNAMENT_ARENAS[this.tournamentArenaIndex % TOURNAMENT_ARENAS.length];
-      const built = arenaDef.build();
-      this.maze = built.maze;
-      this.tournamentSpawns = { left: built.leftSpawn, right: built.rightSpawn };
-      this.buildStaticLayers();
-      this.recomputeTransform();
-    } else {
-      const dims = this.getGridDimensions();
-      this.maze = generateMaze(dims.cols, dims.rows, 96, 8);
-      this.buildStaticLayers();
-      this.recomputeTransform();
-    }
+    const dims = this.getGridDimensions();
+    this.maze = generateMaze(dims.cols, dims.rows, 96, 8);
+    this.buildStaticLayers();
+    this.recomputeTransform();
 
     this.bullets = [];
     this.laserBeams = [];
@@ -898,35 +780,6 @@ export class TankGameEngine {
         }
         void total;
       }
-    } else if (this.config.mode === 'tournament' && this.tournamentSpawns) {
-      // Reset both duelists cleanly to their opposite symmetric bases
-      const { left, right } = this.tournamentSpawns;
-      prevTanks.forEach((tank) => {
-        const isLeft = tank.teamId === 0;
-        const sp = isLeft ? left : right;
-        const spec = getTankClass(tank.tankClass);
-        tank.x = sp.x;
-        tank.y = sp.y;
-        tank.vx = 0;
-        tank.vy = 0;
-        tank.angle = isLeft ? 0 : Math.PI;
-        tank.turretAngle = tank.angle;
-        tank.hp = spec.classicHp;
-        tank.maxHp = spec.classicHp;
-        tank.alive = true;
-        tank.respawnTimer = 0;
-        tank.spawnProtectTimer = 1.2;
-        tank.ammo = spec.classicMaxAmmo;
-        tank.maxAmmo = spec.classicMaxAmmo;
-        tank.reloadTimer = 0;
-        tank.cooldown = 0.25;
-        tank.recoil = 0;
-        tank.effects = this.emptyEffects();
-        tank.aiPath = [];
-        tank.aiRepathTimer = 0.1 + Math.random() * 0.3;
-        tank.aiStuckTimer = 0;
-        tank.aiTargetAngle = null;
-      });
     } else {
       // Keep scores across elimination rounds
       if (this.config.mode === 'teams') {
@@ -1187,10 +1040,6 @@ export class TankGameEngine {
   }
 
   private pickSafeRespawnPoint(forTank: Tank): { x: number; y: number } {
-    if (this.config.mode === 'tournament' && this.tournamentSpawns) {
-      return forTank.teamId === 0 ? this.tournamentSpawns.left : this.tournamentSpawns.right;
-    }
-
     // In Teams mode, EVERY respawn stays strictly inside the team's own corner base!
     if (this.config.mode === 'teams') {
       const anc = this.getTeamCornerAnchor(forTank.teamId);
@@ -3450,11 +3299,7 @@ export class TankGameEngine {
       !isSelf && this.config.mode === 'teams' && victim.teamId === shooterTeamId;
 
     if (this.state === 'PLAYING') {
-      if (this.config.mode === 'tournament') {
-        if (!isSelf && shooter) {
-          shooter.kills += 1;
-        }
-      } else if (this.config.mode === 'teams') {
+      if (this.config.mode === 'teams') {
         const victimStats = this.teamScores.get(victim.teamId);
         if (victimStats) victimStats.deaths += 1;
 
@@ -3571,25 +3416,6 @@ export class TankGameEngine {
 
   private checkEliminationRoundEnd(): void {
     const alive = this.tanks.filter((t) => t.alive);
-    if (this.config.mode === 'tournament') {
-      if (alive.length <= 1) {
-        if (alive.length === 1) {
-          const w = alive[0];
-          const ts = this.teamScores.get(w.teamId);
-          if (ts) ts.score += 1;
-          w.score += 1;
-          this.roundBanner = `РАУНД: ${w.name.toUpperCase()}!`;
-        } else {
-          this.roundBanner = 'НІЧИЯ В РАУНДІ!';
-        }
-        const ls = this.teamScores.get(0)?.score ?? 0;
-        const rs = this.teamScores.get(1)?.score ?? 0;
-        this.onTournamentScore?.(ls, rs);
-        this.roundEndTimer = 1.6;
-        this.emitHud();
-      }
-      return;
-    }
     if (this.config.mode === 'ffa') {
       if (alive.length <= 1) {
         if (alive.length === 1) {
@@ -3622,22 +3448,6 @@ export class TankGameEngine {
 
   private checkMatchWinner(): boolean {
     const target = this.config.targetScore;
-    if (this.config.mode === 'tournament') {
-      const ls = this.teamScores.get(0)?.score ?? 0;
-      const rs = this.teamScores.get(1)?.score ?? 0;
-      if (ls >= target || rs >= target) {
-        const winnerSide: 'left' | 'right' = ls >= rs ? 'left' : 'right';
-        this.state = 'PAUSED';
-        this.timeScale = 1;
-        this.keys.clear();
-        const winnerTank = this.tanks.find((t) => t.teamId === (winnerSide === 'left' ? 0 : 1));
-        soundEngine.playVictory(Boolean(winnerTank?.isPlayer));
-        this.callbacks.onGameStateChange(this.state);
-        this.onTournamentComplete?.(winnerSide, ls, rs);
-        return true;
-      }
-      return false;
-    }
     if (this.config.mode === 'ffa') {
       const leader = [...this.tanks].sort((a, b) => b.score - a.score || b.kills - a.kills)[0];
       if (leader && leader.score >= target) {

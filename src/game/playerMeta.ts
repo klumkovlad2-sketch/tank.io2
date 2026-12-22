@@ -19,6 +19,7 @@ export interface PlayerProfile {
 
 export type ParticleIntensity = 'low' | 'medium' | 'high';
 export type MinimapSizeOption = 'small' | 'medium' | 'large';
+export type ShieldKeyOption = 'shift' | 'rmb' | 'e';
 
 export interface AppSettings {
   language: AppLanguage;
@@ -31,6 +32,8 @@ export interface AppSettings {
   bgmVolume: number; // 0..1
   forceTouchControls: boolean;
   showAiRays: boolean; // Debug 8-ray feelers for non-Roguelite bots
+  shieldKey: ShieldKeyOption; // PC Shield/Block keybind: Shift / Right-Click / E
+  showExactCardStats: boolean; // Exact percentages vs qualitative labels on Draft Cards
 }
 
 export type TurretStyleId = 'classic' | 'twin' | 'sniper' | 'howitzer' | 'radar' | 'laser_prism';
@@ -105,6 +108,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   bgmVolume: 0.65,
   forceTouchControls: false,
   showAiRays: false,
+  shieldKey: 'shift',
+  showExactCardStats: false,
 };
 
 export const DEFAULT_CUSTOM_TANK: CustomTankDesign = {
@@ -171,6 +176,8 @@ export function loadAppSettings(): AppSettings {
       bgmVolume: typeof p.bgmVolume === 'number' ? Math.max(0, Math.min(1, p.bgmVolume)) : DEFAULT_SETTINGS.bgmVolume,
       forceTouchControls: Boolean(p.forceTouchControls),
       showAiRays: Boolean(p.showAiRays),
+      shieldKey: p.shieldKey === 'rmb' || p.shieldKey === 'e' ? p.shieldKey : 'shift',
+      showExactCardStats: Boolean(p.showExactCardStats),
     };
   } catch {
     return DEFAULT_SETTINGS;

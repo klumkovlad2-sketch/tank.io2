@@ -3,7 +3,7 @@ import { GraphicsMode, TankClassId } from './tankClasses';
 
 export type GameState = 'TITLE_MENU' | 'PLAYING' | 'PAUSED' | 'GAME_OVER';
 
-export type GameMode = 'ffa' | 'teams' | 'roguelite' | 'tournament';
+export type GameMode = 'ffa' | 'teams' | 'roguelite' | 'draft_arena';
 
 export type MapSize = 'small' | 'medium' | 'large' | 'huge';
 
@@ -38,10 +38,15 @@ export interface GameConfig {
   experimentalTanks: boolean; // enables unique tank classes for player & bots in classic modes
   rogueliteHero?: RogueliteHeroId;
   rogueliteMapSize?: RogueliteMapSize;
-  tournamentTargetScore?: number; // 1, 2, 3, 5 points per match
-  tournamentBracketSize?: 2 | 4 | 8 | 16 | 32; // strict power-of-2 bracket (zero byes!)
-  tournamentAllBots?: boolean; // true = spectator all-bot tournament, false = player pilots 1 chosen tank
   playerName?: string;
+  // Draft Arena configuration
+  draftSubMode?: '1v1' | '2v2' | '2v2v2' | '3v3' | '1v1v1' | '1v1v1v1';
+  draftFriendlyFire?: boolean;
+  draftTargetScore?: number; // points to win match (default 5)
+  draftWinsPerPoint?: number; // round wins needed for 1 point & card draft (default 2)
+  draftCardsPerDraft?: number; // how many cards each drafting player picks per point (default 1)
+  draftOfferCount?: number; // how many cards are offered to choose from (default 5)
+  draftMultiPickMode?: 'same_hand' | 'new_hand'; // pick multiple from same deck/hand or fresh deck per pick
 }
 
 export interface TeamPalette {

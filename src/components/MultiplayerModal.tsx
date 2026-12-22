@@ -8,7 +8,6 @@ import {
   Radio,
   Shield,
   Swords,
-  Trophy,
   Users,
   Wifi,
   WifiOff,
@@ -22,7 +21,6 @@ import type {
 import { AppLanguage, CustomTankDesign, PlayerProfile, tr } from '../game/playerMeta';
 import { getRogueliteHero, RogueliteHeroId } from '../game/rogueliteHeroes';
 import { getTankClass, TankClassId } from '../game/tankClasses';
-import type { TournamentBracketSize } from '../game/tournament';
 import type { Difficulty, MapSize, RogueliteMapSize } from '../game/types';
 import type { UseMultiplayerResult } from '../hooks/useMultiplayer';
 import { PlayerAvatar } from './PlayerAvatar';
@@ -69,10 +67,10 @@ const MODE_OPTIONS: Array<{
     descUa: 'Сині проти Червоних із серверним розподілом команд',
   },
   {
-    id: 'tournament',
-    ua: 'Онлайн Турнір',
-    en: 'Online Cup',
-    descUa: 'Сітка 2/4/8/16/32 танків на спільному сіді арен',
+    id: 'draft_arena',
+    ua: 'Драфт-Арена (350 карт)',
+    en: 'Draft Arena (350 Cards)',
+    descUa: '1v1 / 2v2 / 2v2v2 / 3v3 / FFA · карти підсилень, щит, пастки + боти',
   },
 ];
 
@@ -91,13 +89,18 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   const [copied, setCopied] = useState(false);
 
   const [draftConfig, setDraftConfig] = useState<Partial<MultiplayerRoomConfig>>({
-    mode: 'roguelite_coop',
+    mode: 'draft_arena',
     difficulty: 'medium',
     mapSize: 'medium',
     rogueliteMapSize: 'standard',
     scoreLimit: 5,
     maxPlayers: 8,
-    bracketSize: 8,
+    draftSubMode: '1v1',
+    draftWinsPerPoint: 2,
+    draftCardsPerDraft: 1,
+    draftOfferCount: 5,
+    draftMultiPickMode: 'new_hand',
+    draftFriendlyFire: true,
   });
 
   useEffect(() => {
@@ -310,28 +313,6 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                           ))}
                         </div>
                       </div>
-                    ) : activeConfig.mode === 'tournament' ? (
-                      <div>
-                        <div className="mb-1 text-[10px] font-bold uppercase text-slate-400">
-                          {tr(lang, 'Сітка (2ⁿ)', 'Bracket')}
-                        </div>
-                        <div className="grid grid-cols-5 gap-0.5">
-                          {([2, 4, 8, 16, 32] as TournamentBracketSize[]).map((b) => (
-                            <button
-                              key={b}
-                              type="button"
-                              onClick={() => updateRoomOrDraft({ bracketSize: b })}
-                              className={`rounded py-1 font-mono text-[10px] font-extrabold ${
-                                (activeConfig.bracketSize ?? 8) === b
-                                  ? 'bg-amber-500 text-slate-950'
-                                  : 'bg-slate-800 text-slate-300'
-                              }`}
-                            >
-                              {b}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
                     ) : (
                       <div>
                         <div className="mb-1 text-[10px] font-bold uppercase text-slate-400">
@@ -377,6 +358,169 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                         ))}
                       </div>
                     </div>
+                    {activeConfig.mode === 'draft_arena' && (
+                      <>
+                        <div className="col-span-2 sm:col-span-3">
+                          <div className="mb-1 text-[10px] font-bold uppercase text-amber-300">
+                            {tr(lang, 'Формат Драфт-Арени (порожні слоти заповнять боти)', 'Draft Arena Format (bots fill open slots)')}
+                          </div>
+                          <div className="grid grid-cols-6 gap-1">
+                            {(['1v1', '2v2', '2v2v2', '3v3', '1v1v1', '1v1v1v1'] as const).map((sub) => (
+                              <button
+                                key={sub}
+                                type="button"
+                                onClick={() => updateRoomOrDraft({ draftSubMode: sub })}
+                                className={`rounded py-1 font-mono text-[10px] font-black ${
+                                  (activeConfig.draftSubMode ?? '1v1') === sub
+                                    ? 'bg-amber-500 text-slate-950'
+                                    : 'bg-slate-800 text-slate-300'
+                                }`}
+                              >
+                                {sub}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="mb-1 text-[10px] font-bold uppercase text-slate-400">
+                            {tr(lang, 'Очок до перемоги', 'Points to Win')}
+                          </div>
+                          <div className="grid grid-cols-4 gap-1">
+                            {[3, 5, 7, 10].map((pts) => (
+                              <button
+                                key={pts}
+                                type="button"
+                                onClick={() => updateRoomOrDraft({ scoreLimit: pts })}
+                                className={`rounded py-1 font-mono text-[10px] font-black ${
+                                  (activeConfig.scoreLimit ?? 5) === pts
+                                    ? 'bg-amber-500 text-slate-950'
+                                    : 'bg-slate-800 text-slate-300'
+                                }`}
+                              >
+                                {pts}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="mb-1 text-[10px] font-bold uppercase text-slate-400">
+                            {tr(lang, 'Перемог за 1 очко', 'Wins / Point')}
+                          </div>
+                          <div className="grid grid-cols-5 gap-1">
+                            {[1, 2, 3, 4, 5].map((w) => (
+                              <button
+                                key={w}
+                                type="button"
+                                onClick={() => updateRoomOrDraft({ draftWinsPerPoint: w })}
+                                className={`rounded py-1 font-mono text-[10px] font-black ${
+                                  (activeConfig.draftWinsPerPoint ?? 2) === w
+                                    ? 'bg-emerald-500 text-slate-950'
+                                    : 'bg-slate-800 text-slate-300'
+                                }`}
+                              >
+                                {w}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="mb-1 text-[10px] font-bold uppercase text-slate-400">
+                            {tr(lang, 'Карт за очко ворога', 'Cards / Point')}
+                          </div>
+                          <div className="grid grid-cols-3 gap-1">
+                            {[1, 2, 3].map((cnt) => (
+                              <button
+                                key={cnt}
+                                type="button"
+                                onClick={() => updateRoomOrDraft({ draftCardsPerDraft: cnt })}
+                                className={`rounded py-1 font-mono text-[10px] font-black ${
+                                  (activeConfig.draftCardsPerDraft ?? 1) === cnt
+                                    ? 'bg-sky-500 text-slate-950'
+                                    : 'bg-slate-800 text-slate-300'
+                                }`}
+                              >
+                                {cnt}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="mb-1 text-[10px] font-bold uppercase text-slate-400">
+                            {tr(lang, 'Карт на вибір', 'Offer Size')}
+                          </div>
+                          <div className="grid grid-cols-4 gap-1">
+                            {[3, 4, 5, 6].map((cnt) => (
+                              <button
+                                key={cnt}
+                                type="button"
+                                onClick={() => updateRoomOrDraft({ draftOfferCount: cnt })}
+                                className={`rounded py-1 font-mono text-[10px] font-black ${
+                                  (activeConfig.draftOfferCount ?? 5) === cnt
+                                    ? 'bg-sky-500 text-slate-950'
+                                    : 'bg-slate-800 text-slate-300'
+                                }`}
+                              >
+                                {cnt}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="mb-1 text-[10px] font-bold uppercase text-slate-400">
+                            {tr(lang, 'Джерело карт', 'Multi-Pick Deck')}
+                          </div>
+                          <div className="grid grid-cols-2 gap-1">
+                            {(
+                              [
+                                ['same_hand', tr(lang, '1 колода', '1 Deck')],
+                                ['new_hand', tr(lang, 'Різні', 'New')],
+                              ] as const
+                            ).map(([mVal, lbl]) => (
+                              <button
+                                key={mVal}
+                                type="button"
+                                onClick={() => updateRoomOrDraft({ draftMultiPickMode: mVal })}
+                                className={`rounded py-1 text-[10px] font-extrabold ${
+                                  (activeConfig.draftMultiPickMode ?? 'new_hand') === mVal
+                                    ? 'bg-violet-500 text-white'
+                                    : 'bg-slate-800 text-slate-300'
+                                }`}
+                              >
+                                {lbl}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="mb-1 text-[10px] font-bold uppercase text-slate-400">
+                            {tr(lang, 'Дружній вогонь', 'Friendly Fire')}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateRoomOrDraft({
+                                draftFriendlyFire: !(activeConfig.draftFriendlyFire ?? true),
+                              })
+                            }
+                            className={`w-full rounded py-1 text-[10px] font-black ${
+                              (activeConfig.draftFriendlyFire ?? true)
+                                ? 'bg-rose-600 text-white'
+                                : 'bg-emerald-600 text-white'
+                            }`}
+                          >
+                            {(activeConfig.draftFriendlyFire ?? true)
+                              ? tr(lang, 'УВІМК.', 'ON')
+                              : tr(lang, 'ВИМК.', 'OFF')}
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   <button
@@ -615,9 +759,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                       onClick={mp.startMatch}
                       className="inline-flex items-center gap-1.5 rounded-xl border-2 border-amber-300 bg-gradient-to-b from-amber-400 to-amber-600 px-4 py-2 font-display text-xs font-black text-slate-950 shadow-lg hover:brightness-110"
                     >
-                      {room.config.mode === 'tournament' ? (
-                        <Trophy className="h-3.5 w-3.5" />
-                      ) : room.config.mode === 'pvp_duel' ? (
+                      {room.config.mode === 'pvp_duel' ? (
                         <Swords className="h-3.5 w-3.5" />
                       ) : (
                         <Play className="h-3.5 w-3.5 fill-current" />
