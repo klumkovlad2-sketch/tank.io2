@@ -1,0 +1,268 @@
+[
+  {
+    "id": "z1_combat_001",
+    "zone": 1,
+    "type": "combat",
+    "shape": "1x1",
+    "difficulty": 2,
+    "weight": 1.4,
+    "grid": [
+      "...............",
+      ".BB...E...E.BB.",
+      ".B..S.....S..B.",
+      "......P.P......",
+      "...E..BBB..E...",
+      "......P.P......",
+      ".B..S..C..S..B.",
+      ".BB..E...E..BB.",
+      "..............."
+    ]
+  },
+  {
+    "id": "z1_combat_002",
+    "zone": 1,
+    "type": "combat",
+    "shape": "L-shape",
+    "difficulty": 4,
+    "weight": 1.1,
+    "grid": [
+      "####.......####",
+      "#BB..E...C..BB#",
+      "#B...S.B.S...B#",
+      "...B..EEE..B...",
+      "...B...C...B...",
+      "...BBB...BBB...",
+      "......E.E......",
+      "##.B..BBB..B.##",
+      "##...........##"
+    ]
+  },
+  {
+    "id": "z1_combat_003",
+    "zone": 1,
+    "type": "combat",
+    "shape": "narrow",
+    "difficulty": 6,
+    "weight": 1.0,
+    "grid": [
+      "SSSSSS...SSSSSS",
+      "S..B...E...B..S",
+      "....E.BBB.E....",
+      "...B..C.C..B...",
+      ".....S.E.S.....",
+      "...B..C.C..B...",
+      "....E.BBB.E....",
+      "S..B...E...B..S",
+      "SSSSSS...SSSSSS"
+    ]
+  },
+  {
+    "id": "z1_combat_004",
+    "zone": 1,
+    "type": "combat",
+    "shape": "2x1",
+    "difficulty": 8,
+    "weight": 0.9,
+    "grid": [
+      "...............",
+      ".BB.S..E..S.BB.",
+      ".B..C.BBB.C..B.",
+      "...E..P.P..E...",
+      "..S...E.E...S..",
+      "...E..P.P..E...",
+      ".B..C.BBB.C..B.",
+      ".BB.S..E..S.BB.",
+      "..............."
+    ]
+  },
+  {
+    "id": "z2_combat_001",
+    "zone": 2,
+    "type": "combat",
+    "shape": "2x1",
+    "difficulty": 3,
+    "weight": 1.3,
+    "grid": [
+      "...............",
+      ".SS..R...R..SS.",
+      ".S.E.R.B.R.E.S.",
+      "...B...C...B...",
+      "..#..S.E.S..#..",
+      "...B...C...B...",
+      ".S.E.R.B.R.E.S.",
+      ".SS..R...R..SS.",
+      "..............."
+    ]
+  },
+  {
+    "id": "z2_combat_002",
+    "zone": 2,
+    "type": "combat",
+    "shape": "1x2",
+    "difficulty": 7,
+    "weight": 1.1,
+    "grid": [
+      "..###.....###..",
+      "..#B..E.E..B#..",
+      "....S.C.C.S....",
+      ".E..B..#..B..E.",
+      "...RR.BBB.RR...",
+      ".E..B..#..B..E.",
+      "....S.C.C.S....",
+      "..#B..E.E..B#..",
+      "..###.....###.."
+    ]
+  },
+  {
+    "id": "z2_combat_003",
+    "zone": 2,
+    "type": "combat",
+    "shape": "1x1",
+    "difficulty": 5,
+    "weight": 1.2,
+    "grid": [
+      "...............",
+      ".S..R.E.E.R..S.",
+      "..B.R.C.C.R.B..",
+      "...E..S.S..E...",
+      "..C..B.E.B..C..",
+      "...E..S.S..E...",
+      "..B.R.C.C.R.B..",
+      ".S..R.E.E.R..S.",
+      "..............."
+    ]
+  },
+  {
+    "id": "z2_combat_004",
+    "zone": 2,
+    "type": "combat",
+    "shape": "L-shape",
+    "difficulty": 9,
+    "weight": 0.85,
+    "grid": [
+      "####.......####",
+      "#S.R..E.E..R.S#",
+      "#.BR.C...C.RB.#",
+      "...E..#.#..E...",
+      "..S..B.E.B..S..",
+      "...E..#.#..E...",
+      "#.BR.C...C.RB.#",
+      "#S.R..E.E..R.S#",
+      "####.......####"
+    ]
+  },
+  {
+    "id": "z3_combat_001",
+    "zone": 3,
+    "type": "combat",
+    "shape": "L-shape",
+    "difficulty": 4,
+    "weight": 1.2,
+    "grid": [
+      ".##..B...B..##.",
+      ".#..S..E..S..#.",
+      "...R..###..R...",
+      ".E.R..B.B..R.E.",
+      "...B..C.C..B...",
+      "..S...#.#...S..",
+      ".E..B..E..B..E.",
+      ".##..S.C.S..##.",
+      "..............."
+    ]
+  },
+  {
+    "id": "z3_combat_002",
+    "zone": 3,
+    "type": "combat",
+    "shape": "narrow",
+    "difficulty": 7,
+    "weight": 1.0,
+    "grid": [
+      "#####.....#####",
+      "#...S.E.E.S...#",
+      "...B..R.R..B...",
+      ".E.S..C.C..S.E.",
+      ".....#####.....",
+      ".E.S..C.C..S.E.",
+      "...B..R.R..B...",
+      "#...S.E.E.S...#",
+      "#####.....#####"
+    ]
+  },
+  {
+    "id": "z3_combat_003",
+    "zone": 3,
+    "type": "combat",
+    "shape": "1x1",
+    "difficulty": 9,
+    "weight": 0.9,
+    "grid": [
+      "...............",
+      ".#..S.E.E.S..#.",
+      "..R.B.C.C.B.R..",
+      ".E.R..P.P..R.E.",
+      "..#..E.C.E..#..",
+      ".E.R..P.P..R.E.",
+      "..R.B.C.C.B.R..",
+      ".#..S.E.E.S..#.",
+      "..............."
+    ]
+  },
+  {
+    "id": "z4_combat_001",
+    "zone": 4,
+    "type": "combat",
+    "shape": "2x1",
+    "difficulty": 5,
+    "weight": 1.25,
+    "grid": [
+      ".##...BBB...##.",
+      ".#..S..E..S..#.",
+      "...B..#.#..B...",
+      ".E.#.C.E.C.#.E.",
+      "...S..P.P..S...",
+      ".E.#.C.E.C.#.E.",
+      "...B..#.#..B...",
+      ".#..S..E..S..#.",
+      ".##...BBB...##."
+    ]
+  },
+  {
+    "id": "z4_combat_002",
+    "zone": 4,
+    "type": "combat",
+    "shape": "1x2",
+    "difficulty": 8,
+    "weight": 1.05,
+    "grid": [
+      "..S...E.E...S..",
+      ".B.#.BB.BB.#.B.",
+      "...R...C...R...",
+      ".E.R.#...#.R.E.",
+      ".....B.E.B.....",
+      ".E.R.#...#.R.E.",
+      "...R...C...R...",
+      ".B.#.BB.BB.#.B.",
+      "..S...E.E...S.."
+    ]
+  },
+  {
+    "id": "z4_combat_003",
+    "zone": 4,
+    "type": "combat",
+    "shape": "L-shape",
+    "difficulty": 10,
+    "weight": 0.85,
+    "grid": [
+      "####.......####",
+      "#.#..E.C.E..#.#",
+      "..R.S..#..S.R..",
+      ".E.R.B.E.B.R.E.",
+      "..#.C.P.P.C.#..",
+      ".E.R.B.E.B.R.E.",
+      "..R.S..#..S.R..",
+      "#.#..E.C.E..#.#",
+      "####.......####"
+    ]
+  }
+]
