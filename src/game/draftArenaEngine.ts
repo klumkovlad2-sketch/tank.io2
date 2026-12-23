@@ -47,7 +47,9 @@ import {
   drawDebrisParticles,
   drawVoxelWall,
   drawVoxelWallShadow,
+  getMaterialDebrisColor,
   hasAnySolidVoxel,
+  VoxelSpecialEvent,
 } from './voxelWalls';
 
 export interface DraftMatchConfig {
@@ -251,6 +253,8 @@ interface DraftBullet {
   echoSpawned: boolean;
   freezeTimer?: number;
   empowerOnHit?: boolean;
+  mirrorSplitDone?: boolean;
+  tpCooldown?: number;
 }
 
 interface DraftHazard {
@@ -600,6 +604,7 @@ export class DraftArenaEngine {
   private bulletWallRectsCache: WallRect[] = [];
   private movingBlockRects: WallRect[] = [];
   private shieldKey: ShieldKeyOption = 'shift';
+  private arenaTrapPauseTimer = 0;
 
   // Draft phase state
   private draftQueue: DraftPickSlotState[] = [];
@@ -729,6 +734,30 @@ export class DraftArenaEngine {
 
   public setTouchInput(input: TouchInputState): void {
     this.touchInput = input;
+  }
+
+  public triggerLocalShield(): void {
+    if (this.gameState !== 'PLAYING' || this.phase !== 'COMBAT') return;
+    const local = this.tanks.find((t) => t.isLocalHuman && t.alive);
+    if (local) this.activateShield(local);
+  }
+
+  public triggerLocalReload(): void {
+    if (this.gameState !== 'PLAYING' || this.phase !== 'COMBAT') return;
+    const local = this.tanks.find((t) => t.isLocalHuman && t.alive);
+    if (local) this.triggerReload(local);
+  }
+
+  public triggerLocalAbility(): void {
+    if (this.gameState !== 'PLAYING' || this.phase !== 'COMBAT') return;
+    const local = this.tanks.find((t) => t.isLocalHuman && t.alive);
+    if (!local) return;
+    const fl = local.build.flags;
+    if (fl.has('jet_dash') || fl.has('blink_teleport') || fl.has('ally_swap')) {
+      this.triggerTankAbility(local);
+    } else {
+      this.activateShield(local);
+    }
   }
 
   public toggleTimeScale(): void {
@@ -986,6 +1015,7 @@ export class DraftArenaEngine {
     this.floatingTexts = [];
     this.beams = [];
     this.draftQueue = [];
+    this.arenaTrapPauseTimer = 0;
 
     this.arena = generateDraftArena(this.config.subMode, this.config.seed, roundNum);
     this.rebuildWallCaches();
@@ -3142,11 +3172,63 @@ export class DraftArenaEngine {
       const hitWall = this.findBulletWallHit(b.x, b.y, nextX, nextY, b.radius, activeWallList);
 
       if (hitWall) {
+        // Check if impacted wall belongs to a special functional voxel block
+        const hitBlock = this.arena.blocks.find(
+          (bl) =>
+            Boolean(bl.voxel) &&
+            hitWall.hx >= bl.x - 4 &&
+            hitWall.hx <= bl.x + bl.w + 4 &&
+            hitWall.hy >= bl.y - 4 &&
+            hitWall.hy <= bl.y + bl.h + 4
+        );
+        const hitMat = hitBlock?.voxel?.material;
+
         // Carve Teardown Voxel Hole on hit!
         this.damageVoxelBlocksAt(hitWall.hx, hitWall.hy, b.damage, b.flags, owner);
         if (b.empowerOnHit && owner && owner.alive) {
           b.empowerOnHit = false;
           this.triggerShieldPayloadAt(owner, hitWall.hx, hitWall.hy, true);
+        }
+
+        // Functional block modifiers on bullet impact
+        if (hitMat === 'sandbag') {
+          b.bounces = b.maxBounces;
+          this.spawnSparks(hitWall.hx, hitWall.hy, '#D6B88C', 7);
+        } else if (hitMat === 'rubber') {
+          b.maxBounces = Math.max(b.maxBounces, b.bounces + 1);
+          const curSpd = Math.hypot(b.vx, b.vy);
+          if (curSpd > 1 && curSpd < 1050) {
+            const boost = Math.min(1050 / curSpd, 1.3);
+            b.vx *= boost;
+            b.vy *= boost;
+          }
+          this.spawnRing(hitWall.hx, hitWall.hy, '#FACC15', 24);
+        } else if (hitMat === 'mirror' && !b.mirrorSplitDone && owner && this.bullets.length < 220) {
+          b.mirrorSplitDone = true;
+          const rvx = hitWall.nx !== 0 ? -b.vx : b.vx;
+          const rvy = hitWall.ny !== 0 ? -b.vy : b.vy;
+          const baseAng = Math.atan2(rvy, rvx);
+          for (const offset of [-0.36, 0.36]) {
+            const beforeLen = this.bullets.length;
+            this.spawnBullet(
+              owner,
+              hitWall.hx + hitWall.nx * (b.radius + 2),
+              hitWall.hy + hitWall.ny * (b.radius + 2),
+              baseAng + offset,
+              b.damage * 0.72,
+              b.flags,
+              true
+            );
+            if (this.bullets.length > beforeLen) {
+              const spawned = this.bullets[this.bullets.length - 1];
+              spawned.mirrorSplitDone = true;
+              spawned.maxBounces = Math.max(spawned.maxBounces, 1);
+            }
+          }
+          this.spawnRing(hitWall.hx, hitWall.hy, '#E879F9', 26);
+          soundEngine.playRicochet(b.bounces + 1);
+          this.bullets.splice(i, 1);
+          continue;
         }
 
         if (b.wallPhaseLeft > 0 && !hitWall.rect.highWall) {
@@ -3871,22 +3953,33 @@ export class DraftArenaEngine {
     damage: number,
     flags: Set<string>,
     owner: DraftTank | null,
-    carveRadius?: number
+    carveRadius?: number,
+    chainDepth = 0
   ): void {
     let anyChanged = false;
     const rad = carveRadius ?? (flags.has('wall_breaker_30') || flags.has('anti_shield_wall_40') ? 24 : 17);
     const heavy = damage >= 36 || flags.has('wall_breaker_30');
+    const specialEvents: Array<{ ev: VoxelSpecialEvent; cx: number; cy: number }> = [];
 
     for (const blk of this.arena.blocks) {
       if (!blk.voxel || !hasAnySolidVoxel(blk.voxel)) continue;
       const cx = Math.max(blk.x, Math.min(x, blk.x + blk.w));
       const cy = Math.max(blk.y, Math.min(y, blk.y + blk.h));
       if (Math.hypot(x - cx, y - cy) < rad + 4) {
+        const mat = blk.voxel.material;
         const power = heavy ? 'blast' : 'bullet';
         const res = carveVoxelHole(blk.voxel, blk.x, blk.y, blk.w, blk.h, cx, cy, rad, power);
+        if (res.specialEvent) {
+          specialEvents.push({
+            ev: res.specialEvent,
+            cx: blk.x + blk.w / 2,
+            cy: blk.y + blk.h / 2,
+          });
+        }
         if (res.carved > 0 || res.debris.length > 0) {
           this.debris.push(...res.debris);
           if (this.debris.length > 180) this.debris.splice(0, this.debris.length - 180);
+          this.spawnSparks(cx, cy, getMaterialDebrisColor(mat), Math.min(7, 2 + res.carved));
           anyChanged = true;
           // #282 Team Wall Break Heal
           if (owner && isDraftTeamMode(this.config.subMode) && this.teamHasFlag(owner.teamId, 'wall_break_heal')) {
@@ -3898,9 +3991,111 @@ export class DraftArenaEngine {
       }
     }
 
+    // Also allow shots/explosions to trigger arena trap-pause buttons!
+    for (const btn of this.arena.buttons) {
+      if (btn.cooldown <= 0 && Math.hypot(btn.x - x, btn.y - y) <= rad + btn.radius) {
+        this.triggerArenaButton(btn);
+      }
+    }
+
     if (anyChanged) {
       this.rebuildWallCaches();
     }
+    if (specialEvents.length > 0 && chainDepth < 3) {
+      for (const item of specialEvents) {
+        this.handleDraftVoxelEvent(item.ev, item.cx, item.cy, owner, chainDepth + 1);
+      }
+    }
+  }
+
+  private handleDraftVoxelEvent(
+    ev: VoxelSpecialEvent,
+    cx: number,
+    cy: number,
+    owner: DraftTank | null,
+    chainDepth: number
+  ): void {
+    if (ev === 'explode') {
+      soundEngine.playExplosion(true);
+      this.screenShake = Math.max(this.screenShake, 0.3);
+      this.spawnRing(cx, cy, '#EF4444', 102);
+      this.spawnSparks(cx, cy, '#FDE047', 16);
+      this.floatingTexts.push({
+        x: cx, y: cy - 18, vy: -36, text: 'C4 БУМ!', color: '#EF4444', life: 0.75, maxLife: 0.75, scale: 1.0,
+      });
+      for (const t of this.tanks) {
+        if (!t.alive || t.invulnTimer > 0) continue;
+        if (Math.hypot(t.x - cx, t.y - cy) <= 105 + t.radius) {
+          this.applyDamage(t, 36, owner, { labelColor: '#EF4444' });
+        }
+      }
+      this.damageVoxelBlocksAt(cx, cy, 60, new Set(), owner, 72, chainDepth);
+    } else if (ev === 'cryo_burst') {
+      this.spawnRing(cx, cy, '#38BDF8', 115);
+      this.spawnSparks(cx, cy, '#BAE6FD', 14);
+      this.floatingTexts.push({
+        x: cx, y: cy - 18, vy: -32, text: 'КРІО!', color: '#38BDF8', life: 0.75, maxLife: 0.75, scale: 0.95,
+      });
+      for (const t of this.tanks) {
+        if (!t.alive || t.invulnTimer > 0) continue;
+        if (Math.hypot(t.x - cx, t.y - cy) <= 125 + t.radius) {
+          t.cryoTimer = Math.max(t.cryoTimer, 3.0);
+          t.frozenTimer = Math.max(t.frozenTimer, 0.85);
+          this.applyDamage(t, 14, owner, { labelColor: '#38BDF8' });
+        }
+      }
+      for (const fv of this.arena.flameVents) {
+        if (Math.hypot(fv.x - cx, fv.y - cy) <= 165) {
+          fv.extinguishTimer = 6.5;
+        }
+      }
+    } else if (ev === 'tesla_zap') {
+      let nearest: DraftTank | null = null;
+      let bestDist = 270;
+      for (const t of this.tanks) {
+        if (!t.alive) continue;
+        const d = Math.hypot(t.x - cx, t.y - cy);
+        if (d < bestDist) {
+          bestDist = d;
+          nearest = t;
+        }
+      }
+      this.spawnRing(cx, cy, '#22D3EE', 52);
+      if (nearest) {
+        this.beams.push({
+          x1: cx, y1: cy, x2: nearest.x, y2: nearest.y,
+          color: '#22D3EE', width: 5, life: 0.22, maxLife: 0.22,
+        });
+        this.spawnSparks(nearest.x, nearest.y, '#67E8F9', 10);
+        this.applyDamage(nearest, 18, owner, { labelColor: '#22D3EE' });
+      }
+    } else if (ev === 'glass_shatter') {
+      this.spawnRing(cx, cy, '#BAE6FD', 76);
+      this.spawnSparks(cx, cy, '#E0F2FE', 10);
+      for (const t of this.tanks) {
+        if (!t.alive || t.invulnTimer > 0) continue;
+        if (Math.hypot(t.x - cx, t.y - cy) <= 90 + t.radius) {
+          this.applyDamage(t, 10, owner, { labelColor: '#7DD3FC' });
+        }
+      }
+    }
+  }
+
+  private triggerArenaButton(btn: { x: number; y: number; cooldown: number }): void {
+    btn.cooldown = 10.0;
+    this.arenaTrapPauseTimer = Math.max(this.arenaTrapPauseTimer, 6.0);
+    soundEngine.playSecretFound();
+    this.spawnRing(btn.x, btn.y, '#22C55E', 52);
+    this.floatingTexts.push({
+      x: btn.x,
+      y: btn.y - 18,
+      vy: -34,
+      text: 'ПАСТКИ НА ПАУЗІ 6с!',
+      color: '#22C55E',
+      life: 1.1,
+      maxLife: 1.1,
+      scale: 0.95,
+    });
   }
 
   private updateHazards(dt: number): void {
@@ -4036,8 +4231,9 @@ export class DraftArenaEngine {
     }
     this.movingBlockRects = mbRects;
 
-    // 2. Circular Saws (spin & oscillate along rails; damage + knockback unless invuln)
+    // 2. Circular Saws (spin & oscillate along rails; damage + knockback unless invuln or paused)
     for (const saw of this.arena.saws) {
+      if (this.arenaTrapPauseTimer > 0) continue;
       saw.spinAngle += dt * 10.5;
       if (saw.speed > 0) {
         const u = 0.5 + 0.5 * Math.sin(tNow * saw.speed + saw.phase);
@@ -4081,7 +4277,7 @@ export class DraftArenaEngine {
         sp.warn = false;
       }
 
-      if (sp.active) {
+      if (sp.active && this.arenaTrapPauseTimer <= 0) {
         for (const tank of this.tanks) {
           if (!tank.alive || tank.invulnTimer > 0 || tank.build.flags.has('flight')) continue;
           if (
@@ -4109,7 +4305,7 @@ export class DraftArenaEngine {
         lz.state = 'off';
       }
 
-      if (lz.state === 'active') {
+      if (lz.state === 'active' && this.arenaTrapPauseTimer <= 0) {
         for (const tank of this.tanks) {
           if (!tank.alive || tank.invulnTimer > 0) continue;
           const dSq = pointToSegmentDistSq(tank.x, tank.y, lz.x1, lz.y1, lz.x2, lz.y2);
@@ -4118,6 +4314,119 @@ export class DraftArenaEngine {
             if (Math.random() < dt * 12) {
               this.spawnSparks(tank.x, tank.y, '#F43F5E', 3);
             }
+          }
+        }
+      }
+    }
+
+    // Tick voxel special cooldowns & trap pause timer
+    if (this.arenaTrapPauseTimer > 0) {
+      this.arenaTrapPauseTimer = Math.max(0, this.arenaTrapPauseTimer - dt);
+    }
+    for (const blk of this.arena.blocks) {
+      if (blk.voxel && blk.voxel.effectCooldown && blk.voxel.effectCooldown > 0) {
+        blk.voxel.effectCooldown = Math.max(0, blk.voxel.effectCooldown - dt);
+      }
+    }
+
+    // 5. Arena Buttons (step on to pause traps for 6s!)
+    for (const btn of this.arena.buttons) {
+      if (btn.cooldown > 0) btn.cooldown = Math.max(0, btn.cooldown - dt);
+      if (btn.cooldown <= 0) {
+        for (const tank of this.tanks) {
+          if (tank.alive && Math.hypot(tank.x - btn.x, tank.y - btn.y) <= tank.radius + btn.radius) {
+            this.triggerArenaButton(btn);
+            break;
+          }
+        }
+      }
+    }
+
+    // 6. Linked Teleporters (warp tanks AND bullets!)
+    for (const tp of this.arena.teleporters) {
+      if (tp.cooldown > 0) tp.cooldown = Math.max(0, tp.cooldown - dt);
+      if (tp.cooldown <= 0) {
+        const partner = this.arena.teleporters.find((o) => o.pairId === tp.pairId && o.id !== tp.id);
+        if (partner) {
+          for (const tank of this.tanks) {
+            if (tank.alive && Math.hypot(tank.x - tp.x, tank.y - tp.y) <= tank.radius + tp.radius - 4) {
+              this.spawnRing(tp.x, tp.y, '#A855F7', 42);
+              tank.x = partner.x;
+              tank.y = partner.y;
+              tp.cooldown = 2.0;
+              partner.cooldown = 2.0;
+              this.spawnRing(partner.x, partner.y, '#C084FC', 46);
+              this.spawnSparks(partner.x, partner.y, '#E879F9', 10);
+              break;
+            }
+          }
+        }
+      }
+    }
+    // Bullet warping through teleporters
+    for (const b of this.bullets) {
+      if ((b.tpCooldown ?? 0) > 0) {
+        b.tpCooldown = Math.max(0, (b.tpCooldown ?? 0) - dt);
+        continue;
+      }
+      for (const tp of this.arena.teleporters) {
+        if (Math.hypot(b.x - tp.x, b.y - tp.y) <= tp.radius) {
+          const partner = this.arena.teleporters.find((o) => o.pairId === tp.pairId && o.id !== tp.id);
+          if (partner) {
+            b.x = partner.x;
+            b.y = partner.y;
+            b.tpCooldown = 0.45;
+            b.trail = [{ x: b.x, y: b.y }];
+            this.spawnRing(tp.x, tp.y, '#A855F7', 22);
+            this.spawnRing(partner.x, partner.y, '#C084FC', 22);
+            break;
+          }
+        }
+      }
+    }
+
+    // 7. Speed Boost Pads
+    for (const pad of this.arena.boostPads) {
+      if (pad.cooldown > 0) pad.cooldown = Math.max(0, pad.cooldown - dt);
+      if (pad.cooldown <= 0) {
+        for (const tank of this.tanks) {
+          if (tank.alive && Math.hypot(tank.x - pad.x, tank.y - pad.y) <= tank.radius + pad.radius) {
+            pad.cooldown = 4.5;
+            tank.allyDashBoostTimer = Math.max(tank.allyDashBoostTimer, 2.8);
+            this.spawnRing(pad.x, pad.y, '#10B981', 44);
+            this.floatingTexts.push({
+              x: pad.x, y: pad.y - 18, vy: -30, text: 'ПРИСКОРЕННЯ!', color: '#10B981', life: 0.75, maxLife: 0.75, scale: 0.9,
+            });
+            break;
+          }
+        }
+      }
+    }
+
+    // 8. Flame Vents (cyclic fire burst, extinguished by cryo blocks or paused by button!)
+    for (const fv of this.arena.flameVents) {
+      if (fv.extinguishTimer > 0) {
+        fv.extinguishTimer = Math.max(0, fv.extinguishTimer - dt);
+        fv.active = false;
+        fv.warn = false;
+        continue;
+      }
+      if (this.arenaTrapPauseTimer > 0) {
+        fv.active = false;
+        fv.warn = false;
+        continue;
+      }
+      const cyc = (tNow + fv.phase) % fv.period;
+      const activeStart = Math.max(0, fv.period - fv.activeWindow);
+      const warnStart = Math.max(0, activeStart - 0.55);
+      fv.active = cyc >= activeStart;
+      fv.warn = !fv.active && cyc >= warnStart;
+      if (fv.active) {
+        for (const tank of this.tanks) {
+          if (!tank.alive || tank.invulnTimer > 0) continue;
+          if (Math.hypot(tank.x - fv.x, tank.y - fv.y) <= fv.radius + tank.radius - 4) {
+            tank.burnTimer = Math.max(tank.burnTimer, 2.0);
+            this.applyDamage(tank, 38 * dt, null, { isDot: true, labelColor: '#F97316' });
           }
         }
       }
@@ -4775,6 +5084,92 @@ export class DraftArenaEngine {
         drawVoxelWallShadow(ctx, blk.voxel, blk.x, blk.y, blk.w, blk.h);
         drawVoxelWall(ctx, blk.voxel, blk.x, blk.y, blk.w, blk.h, isGrim);
       }
+    }
+
+    // Interactive Arena Props: Teleporters, Boost Pads, Buttons, Flame Vents
+    const nowSec = performance.now() * 0.001;
+    for (const tp of this.arena.teleporters) {
+      const ready = tp.cooldown <= 0;
+      ctx.save();
+      ctx.fillStyle = ready ? 'rgba(168, 85, 247, 0.25)' : 'rgba(71, 85, 105, 0.3)';
+      ctx.strokeStyle = ready ? '#A855F7' : '#64748B';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(tp.x, tp.y, tp.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = ready ? '#E879F9' : '#94A3B8';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(tp.x, tp.y, tp.radius * 0.55 + Math.sin(nowSec * 6) * 2.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    for (const pad of this.arena.boostPads) {
+      const ready = pad.cooldown <= 0;
+      ctx.save();
+      ctx.fillStyle = ready ? 'rgba(16, 185, 129, 0.22)' : 'rgba(51, 65, 85, 0.28)';
+      ctx.strokeStyle = ready ? '#10B981' : '#64748B';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.roundRect(pad.x - pad.radius, pad.y - pad.radius, pad.radius * 2, pad.radius * 2, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = ready ? '#34D399' : '#94A3B8';
+      ctx.lineWidth = 2.5;
+      for (const dy of [-5, 5]) {
+        ctx.beginPath();
+        ctx.moveTo(pad.x - 8, pad.y + dy + 4);
+        ctx.lineTo(pad.x, pad.y + dy - 4);
+        ctx.lineTo(pad.x + 8, pad.y + dy + 4);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    for (const btn of this.arena.buttons) {
+      const ready = btn.cooldown <= 0;
+      ctx.save();
+      ctx.fillStyle = '#1E293B';
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(btn.x - 16, btn.y - 16, 32, 32, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = ready ? '#EF4444' : '#22C55E';
+      ctx.beginPath();
+      ctx.arc(btn.x, btn.y, ready ? 10 : 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#F8FAFC';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.restore();
+    }
+    for (const fv of this.arena.flameVents) {
+      ctx.save();
+      ctx.fillStyle = '#1E293B';
+      ctx.strokeStyle = fv.extinguishTimer > 0 ? '#38BDF8' : fv.active ? '#F97316' : '#475569';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(fv.x, fv.y, 18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (fv.warn) {
+        ctx.fillStyle = 'rgba(249, 115, 22, 0.35)';
+        ctx.beginPath();
+        ctx.arc(fv.x, fv.y, fv.radius * 0.72, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (fv.active) {
+        const g = ctx.createRadialGradient(fv.x, fv.y, 4, fv.x, fv.y, fv.radius);
+        g.addColorStop(0, '#FEF08A');
+        g.addColorStop(0.55, 'rgba(249, 115, 22, 0.85)');
+        g.addColorStop(1, 'rgba(220, 38, 38, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(fv.x, fv.y, fv.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     // Moving Blocks (tracks + heavy steel gliding slabs)

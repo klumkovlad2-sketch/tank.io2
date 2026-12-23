@@ -1,5 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bomb, Crosshair, Zap, RotateCcw, Check, Move } from 'lucide-react';
+import {
+  Bomb,
+  Crosshair,
+  Zap,
+  RotateCcw,
+  Check,
+  Move,
+  Shield,
+  RefreshCw,
+  Wind,
+  Sparkles,
+} from 'lucide-react';
 import {
   AppLanguage,
   DEFAULT_MOBILE_LAYOUT,
@@ -17,21 +28,71 @@ interface TouchControlsProps {
   onChangeLayout?: (next: MobileLayoutConfig) => void;
   onExitEdit?: () => void;
   onUpdate: (input: TouchInputState) => void;
+
+  // Draft Arena Shield button
+  showShieldButton?: boolean;
+  shieldActive?: boolean;
+  shieldReady?: boolean;
+  shieldCooldown?: number;
+  shieldCharges?: number;
+  shieldMaxCharges?: number;
+  onTriggerShield?: () => void;
+
+  // Draft Arena Reload button
+  showReloadButton?: boolean;
+  ammo?: number;
+  maxAmmo?: number;
+  reloading?: boolean;
+  reloadProgress?: number;
+  onTriggerReload?: () => void;
+
+  // Universal Dash / Phase Shift / Blink button (Classic Phantom, Roguelite Phantom, Draft Dash cards)
+  showDashButton?: boolean;
+  dashReady?: boolean;
+  dashCooldown?: number;
+  dashLabel?: string;
+  onTriggerDash?: () => void;
+
+  // Roguelite Bomb button
   showBombButton?: boolean;
   bombCount?: number;
   onDropBomb?: () => void;
+
+  // Roguelite Active Artifact button
   showActiveButton?: boolean;
   activeReady?: boolean;
+  activeCharges?: number;
+  activeMaxCharges?: number;
   onUseActive?: () => void;
+
+  // Roguelite Consumable button
+  showConsumableButton?: boolean;
+  consumableName?: string | null;
+  onUseConsumable?: () => void;
 }
 
 const STICK_RADIUS = 44;
 
+const CONTROL_KEYS: MobileControlKey[] = [
+  'move',
+  'aim',
+  'shield',
+  'reload',
+  'dash',
+  'bomb',
+  'active',
+  'consumable',
+];
+
 const CONTROL_LABELS: Record<MobileControlKey, { ua: string; en: string }> = {
-  move: { ua: 'Джойстик руху', en: 'Move Stick' },
-  aim: { ua: 'Джойстик вогню', en: 'Aim & Fire Stick' },
-  bomb: { ua: 'Кнопка бомби', en: 'Bomb Button' },
-  active: { ua: 'Активний артефакт', en: 'Active Item' },
+  move: { ua: 'Рух', en: 'Move' },
+  aim: { ua: 'Приціл', en: 'Aim/Fire' },
+  shield: { ua: 'Щит', en: 'Shield' },
+  reload: { ua: 'Перезар.', en: 'Reload' },
+  dash: { ua: 'Ривок', en: 'Dash' },
+  bomb: { ua: 'Бомба', en: 'Bomb' },
+  active: { ua: 'Артефакт', en: 'Active' },
+  consumable: { ua: 'Предмет', en: 'Item' },
 };
 
 export const TouchControls: React.FC<TouchControlsProps> = ({
@@ -42,12 +103,35 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   onChangeLayout,
   onExitEdit,
   onUpdate,
+  showShieldButton = false,
+  shieldActive = false,
+  shieldReady = false,
+  shieldCooldown = 0,
+  shieldCharges = 1,
+  shieldMaxCharges = 1,
+  onTriggerShield,
+  showReloadButton = false,
+  ammo = 0,
+  maxAmmo = 3,
+  reloading = false,
+  reloadProgress = 1,
+  onTriggerReload,
+  showDashButton = false,
+  dashReady = true,
+  dashCooldown = 0,
+  dashLabel,
+  onTriggerDash,
   showBombButton = false,
   bombCount = 0,
   onDropBomb,
   showActiveButton = false,
   activeReady = false,
+  activeCharges = 0,
+  activeMaxCharges = 1,
   onUseActive,
+  showConsumableButton = false,
+  consumableName = null,
+  onUseConsumable,
 }) => {
   const [moveKnob, setMoveKnob] = useState({ x: 0, y: 0 });
   const [moveActive, setMoveActive] = useState(false);
@@ -124,7 +208,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     emit();
   };
 
-  const updateAimStick = (clientX: number, clientY: number) => {
+  const updateAimStick = (clientX: number, clientY: number, justTapped = false) => {
     const el = aimZoneRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
@@ -141,11 +225,12 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     }
     setAimKnob({ x: dx / layout.aim.scale, y: dy / layout.aim.scale });
     const mag = clamped / maxR;
-    stateRef.current.turretActive = true;
+    stateRef.current.turretActive = mag > 0.08;
     stateRef.current.turretX = dx / maxR;
     stateRef.current.turretY = dy / maxR;
     stateRef.current.turretMagnitude = mag;
-    stateRef.current.firePressed = mag >= 0.3;
+    // Allow either dragging outside deadzone OR tapping center to fire!
+    stateRef.current.firePressed = mag >= 0.24 || justTapped;
     emit();
   };
 
@@ -163,8 +248,8 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     if (!editMode || !dragControlRef.current || dragControlRef.current.pointerId !== e.pointerId) return;
     e.preventDefault();
     const key = dragControlRef.current.key;
-    const xPct = Math.max(6, Math.min(94, (e.clientX / window.innerWidth) * 100));
-    const yPct = Math.max(14, Math.min(92, (e.clientY / window.innerHeight) * 100));
+    const xPct = Math.max(5, Math.min(95, (e.clientX / window.innerWidth) * 100));
+    const yPct = Math.max(12, Math.min(93, (e.clientY / window.innerHeight) * 100));
     onChangeLayout?.({
       ...layout,
       [key]: { ...layout[key], xPct: Math.round(xPct * 10) / 10, yPct: Math.round(yPct * 10) / 10 },
@@ -185,31 +270,37 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   const editHighlight = (key: MobileControlKey) =>
     editMode
       ? selectedControl === key
-        ? 'ring-4 ring-amber-400 cursor-grab active:cursor-grabbing'
+        ? 'ring-4 ring-amber-400 cursor-grab active:cursor-grabbing z-50'
         : 'ring-2 ring-sky-400/75 cursor-grab'
       : '';
+
+  const shortConsumable = consumableName
+    ? consumableName.length > 7
+      ? `${consumableName.slice(0, 6)}.`
+      : consumableName
+    : tr(lang, 'ПРЕДМ.', 'ITEM');
 
   return (
     <div
       className={`fixed inset-0 select-none touch-none ${
-        editMode ? 'z-50 bg-slate-950/65 backdrop-blur-[2px]' : 'pointer-events-none z-20'
+        editMode ? 'z-50 bg-slate-950/70 backdrop-blur-[2px]' : 'pointer-events-none z-20'
       }`}
     >
       {/* Interactive Mobile Layout Editor Top Banner */}
       {editMode && (
-        <div className="pointer-events-auto mx-auto mt-3 flex w-[94%] max-w-lg flex-col gap-2 rounded-2xl border-2 border-amber-400/80 bg-slate-900/95 p-3 text-slate-100 shadow-2xl">
+        <div className="pointer-events-auto mx-auto mt-2.5 flex w-[95%] max-w-xl flex-col gap-2 rounded-2xl border-2 border-amber-400/80 bg-slate-900/95 p-3 text-slate-100 shadow-2xl">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-extrabold text-amber-300">
-              <Move className="h-4 w-4" />
+              <Move className="h-4 w-4 shrink-0" />
               <span>
-                {tr(lang, 'Редактор розкладки — перетягуйте елементи', 'Layout Editor — Drag Controls')}
+                {tr(lang, 'Редактор керування — перетягуй кнопки', 'Touch Editor — Drag Any Control')}
               </span>
             </div>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => onChangeLayout?.(DEFAULT_MOBILE_LAYOUT)}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-600 bg-slate-800 px-2 py-1 text-[11px] font-bold text-slate-200 hover:bg-slate-700"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-600 bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:bg-slate-700"
               >
                 <RotateCcw className="h-3 w-3" />
                 {tr(lang, 'Скинути', 'Reset')}
@@ -220,9 +311,27 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
                 className="inline-flex items-center gap-1 rounded-lg border border-emerald-400 bg-emerald-500 px-3 py-1 text-[11px] font-extrabold text-slate-950"
               >
                 <Check className="h-3.5 w-3.5 stroke-[3]" />
-                {tr(lang, 'Зберегти', 'Save')}
+                {tr(lang, 'Готово', 'Done')}
               </button>
             </div>
+          </div>
+
+          {/* Quick-select control chips */}
+          <div className="flex flex-wrap gap-1">
+            {CONTROL_KEYS.map((key) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setSelectedControl(key)}
+                className={`rounded-md border px-2 py-0.5 text-[10px] font-bold transition ${
+                  selectedControl === key
+                    ? 'border-amber-400 bg-amber-400/20 text-amber-200'
+                    : 'border-slate-700 bg-slate-800/80 text-slate-300 hover:border-slate-500'
+                }`}
+              >
+                {lang === 'en' ? CONTROL_LABELS[key].en : CONTROL_LABELS[key].ua}
+              </button>
+            ))}
           </div>
 
           <div className="flex items-center gap-3 rounded-lg border border-slate-700 bg-slate-950/70 px-3 py-1.5">
@@ -305,10 +414,10 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           stateRef.current.magnitude = 0;
           emit();
         }}
-        className={`pointer-events-auto fixed flex h-28 w-28 items-center justify-center rounded-full border-2 border-slate-900 bg-slate-900/45 shadow-lg backdrop-blur-[2px] ${editHighlight('move')}`}
+        className={`pointer-events-auto fixed flex h-28 w-28 items-center justify-center rounded-full border-2 border-slate-400/50 bg-slate-900/45 shadow-xl backdrop-blur-[2px] ${editHighlight('move')}`}
       >
         <div
-          className={`flex h-12 w-12 items-center justify-center rounded-full border-2 border-slate-950 font-mono text-[9px] font-black text-white transition-transform duration-75 ${
+          className={`flex h-12 w-12 items-center justify-center rounded-full border-2 border-slate-950 font-mono text-[9px] font-black text-white shadow-md transition-colors duration-75 ${
             moveActive ? 'bg-blue-500' : 'bg-slate-800/90'
           }`}
           style={{ transform: `translate(${moveKnob.x}px, ${moveKnob.y}px)` }}
@@ -331,7 +440,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           e.currentTarget.setPointerCapture(e.pointerId);
           aimPointerId.current = e.pointerId;
           setAimActive(true);
-          updateAimStick(e.clientX, e.clientY);
+          updateAimStick(e.clientX, e.clientY, true);
         }}
         onPointerMove={(e) => {
           if (editMode) {
@@ -340,7 +449,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           }
           if (aimPointerId.current !== e.pointerId) return;
           e.preventDefault();
-          updateAimStick(e.clientX, e.clientY);
+          updateAimStick(e.clientX, e.clientY, false);
         }}
         onPointerUp={(e) => {
           if (editMode) {
@@ -374,10 +483,10 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           stateRef.current.firePressed = false;
           emit();
         }}
-        className={`pointer-events-auto fixed flex h-28 w-28 items-center justify-center rounded-full border-2 border-rose-500/80 bg-rose-950/45 shadow-lg backdrop-blur-[2px] ${editHighlight('aim')}`}
+        className={`pointer-events-auto fixed flex h-28 w-28 items-center justify-center rounded-full border-2 border-rose-400/75 bg-rose-950/45 shadow-xl backdrop-blur-[2px] ${editHighlight('aim')}`}
       >
         <div
-          className={`flex h-12 w-12 items-center justify-center rounded-full border-2 border-slate-950 text-white transition-transform duration-75 ${
+          className={`flex h-12 w-12 items-center justify-center rounded-full border-2 border-slate-950 text-white shadow-md transition-colors duration-75 ${
             aimActive ? 'bg-red-500' : 'bg-rose-600/90'
           }`}
           style={{ transform: `translate(${aimKnob.x}px, ${aimKnob.y}px)` }}
@@ -386,7 +495,114 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
         </div>
       </div>
 
-      {/* 3. BOMB BUTTON */}
+      {/* 3. SHIELD / BLOCK BUTTON (Draft Arena) */}
+      {(showShieldButton || editMode) && (
+        <button
+          type="button"
+          style={slotStyle('shield')}
+          onPointerDown={(e) => {
+            if (editMode) {
+              startDragSlot('shield', e);
+              return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            onTriggerShield?.();
+          }}
+          onPointerMove={(e) => editMode && moveDragSlot(e)}
+          onPointerUp={(e) => editMode && endDragSlot(e)}
+          className={`pointer-events-auto fixed flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 shadow-lg transition active:scale-95 ${
+            shieldActive
+              ? 'border-cyan-200 bg-cyan-400 text-slate-950 shadow-cyan-400/40'
+              : shieldReady || editMode
+              ? 'border-sky-400 bg-slate-900/90 text-sky-300'
+              : 'border-slate-600 bg-slate-900/75 text-slate-400'
+          } ${editHighlight('shield')}`}
+        >
+          <Shield className="h-5 w-5" />
+          <span className="font-mono text-[9px] font-black leading-tight">
+            {editMode
+              ? tr(lang, 'ЩИТ', 'SHIELD')
+              : shieldActive
+              ? tr(lang, 'БЛОК', 'BLOCK')
+              : shieldCharges > 0
+              ? shieldMaxCharges > 1
+                ? `${shieldCharges}/${shieldMaxCharges}`
+                : tr(lang, 'ЩИТ', 'SHIELD')
+              : `${Math.max(0.1, shieldCooldown).toFixed(1)}s`}
+          </span>
+        </button>
+      )}
+
+      {/* 4. RELOAD BUTTON (Draft Arena) */}
+      {(showReloadButton || editMode) && (
+        <button
+          type="button"
+          style={slotStyle('reload')}
+          onPointerDown={(e) => {
+            if (editMode) {
+              startDragSlot('reload', e);
+              return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            onTriggerReload?.();
+          }}
+          onPointerMove={(e) => editMode && moveDragSlot(e)}
+          onPointerUp={(e) => editMode && endDragSlot(e)}
+          className={`pointer-events-auto fixed flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 shadow-lg transition active:scale-95 ${
+            reloading
+              ? 'border-amber-300 bg-amber-500/25 text-amber-200'
+              : ammo < maxAmmo || editMode
+              ? 'border-slate-300 bg-slate-900/90 text-slate-100'
+              : 'border-slate-600 bg-slate-900/70 text-slate-400'
+          } ${editHighlight('reload')}`}
+        >
+          <RefreshCw className={`h-4 w-4 ${reloading ? 'animate-spin' : ''}`} />
+          <span className="mt-0.5 font-mono text-[9px] font-black leading-none">
+            {editMode
+              ? 'R'
+              : reloading
+              ? `${Math.round(reloadProgress * 100)}%`
+              : `${ammo}/${maxAmmo}`}
+          </span>
+        </button>
+      )}
+
+      {/* 5. DASH / PHASE SHIFT / ABILITY BUTTON (Classic Phantom, Roguelite Phantom, Draft Dash Cards) */}
+      {(showDashButton || editMode) && (
+        <button
+          type="button"
+          style={slotStyle('dash')}
+          onPointerDown={(e) => {
+            if (editMode) {
+              startDragSlot('dash', e);
+              return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            onTriggerDash?.();
+          }}
+          onPointerMove={(e) => editMode && moveDragSlot(e)}
+          onPointerUp={(e) => editMode && endDragSlot(e)}
+          className={`pointer-events-auto fixed flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 shadow-lg transition active:scale-95 ${
+            dashReady || editMode
+              ? 'border-cyan-400 bg-slate-900/90 text-cyan-300'
+              : 'border-slate-600 bg-slate-900/75 text-slate-400'
+          } ${editHighlight('dash')}`}
+        >
+          <Wind className="h-5 w-5" />
+          <span className="font-mono text-[9px] font-black leading-none">
+            {editMode
+              ? tr(lang, 'РИВОК', 'DASH')
+              : dashReady
+              ? dashLabel ?? tr(lang, 'РИВОК', 'DASH')
+              : `${Math.max(0.1, dashCooldown).toFixed(1)}s`}
+          </span>
+        </button>
+      )}
+
+      {/* 6. BOMB BUTTON (Roguelite) */}
       {(showBombButton || editMode) && (
         <button
           type="button"
@@ -402,14 +618,20 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           }}
           onPointerMove={(e) => editMode && moveDragSlot(e)}
           onPointerUp={(e) => editMode && endDragSlot(e)}
-          className={`pointer-events-auto fixed flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 border-amber-400 bg-slate-900/90 text-amber-300 shadow-lg active:scale-95 ${editHighlight('bomb')}`}
+          className={`pointer-events-auto fixed flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 shadow-lg transition active:scale-95 ${
+            bombCount > 0 || editMode
+              ? 'border-amber-400 bg-slate-900/90 text-amber-300'
+              : 'border-slate-600 bg-slate-900/75 text-slate-400'
+          } ${editHighlight('bomb')}`}
         >
           <Bomb className="h-5 w-5" />
-          <span className="font-mono text-[10px] font-black">{bombCount}</span>
+          <span className="font-mono text-[10px] font-black leading-none">
+            {editMode ? tr(lang, 'МІНА', 'BOMB') : bombCount}
+          </span>
         </button>
       )}
 
-      {/* 4. ACTIVE ITEM BUTTON */}
+      {/* 7. ACTIVE ARTIFACT BUTTON (Roguelite Q) */}
       {(showActiveButton || editMode) && (
         <button
           type="button"
@@ -425,14 +647,45 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           }}
           onPointerMove={(e) => editMode && moveDragSlot(e)}
           onPointerUp={(e) => editMode && endDragSlot(e)}
-          className={`pointer-events-auto fixed flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 shadow-lg active:scale-95 ${
+          className={`pointer-events-auto fixed flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 shadow-lg transition active:scale-95 ${
             activeReady
               ? 'border-amber-300 bg-amber-500 text-slate-950'
               : 'border-slate-500 bg-slate-900/85 text-slate-300'
           } ${editHighlight('active')}`}
         >
           <Zap className="h-5 w-5" />
-          <span className="font-mono text-[9px] font-black">Q</span>
+          <span className="font-mono text-[9px] font-black leading-none">
+            {editMode
+              ? 'Q'
+              : activeReady
+              ? 'Q'
+              : `${activeCharges}/${Math.max(1, activeMaxCharges)}`}
+          </span>
+        </button>
+      )}
+
+      {/* 8. CONSUMABLE BUTTON (Roguelite F) */}
+      {(showConsumableButton || editMode) && (
+        <button
+          type="button"
+          style={slotStyle('consumable')}
+          onPointerDown={(e) => {
+            if (editMode) {
+              startDragSlot('consumable', e);
+              return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            onUseConsumable?.();
+          }}
+          onPointerMove={(e) => editMode && moveDragSlot(e)}
+          onPointerUp={(e) => editMode && endDragSlot(e)}
+          className={`pointer-events-auto fixed flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 border-emerald-400 bg-slate-900/90 px-1 text-emerald-300 shadow-lg transition active:scale-95 ${editHighlight('consumable')}`}
+        >
+          <Sparkles className="h-4 w-4" />
+          <span className="max-w-full truncate font-mono text-[8px] font-black leading-tight">
+            {editMode ? 'F' : shortConsumable}
+          </span>
         </button>
       )}
     </div>

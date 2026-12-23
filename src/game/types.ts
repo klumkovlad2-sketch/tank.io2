@@ -414,6 +414,8 @@ export interface HudSnapshot {
   playerTankClass: TankClassId;
   playerHp: number;
   playerMaxHp: number;
+  playerHasDash?: boolean;
+  playerDashCooldown?: number;
 }
 
 export interface TouchInputState {

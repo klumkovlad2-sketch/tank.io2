@@ -1,10 +1,13 @@
 import { ItemPool, pickItemFromPool, pickWeightedItem, RogueliteItem } from './items';
 import { SeededRng } from './rng';
 import {
+  generateLocationFeatures,
   instantiateTilesFromBlueprint,
   pickRoomLayout,
+  RoomInteractive,
   RoomLayoutBlueprint,
   RoomTile,
+  RoomTrap,
   tileCenter,
 } from './roomLayouts';
 import {
@@ -493,6 +496,8 @@ export interface RoomNode {
   puddles: HazardPuddle[];
   mortars: MortarStrike[];
   debris: DebrisParticle[];
+  traps: RoomTrap[];
+  interactives: RoomInteractive[];
   trapdoorOpen: boolean;
   bossName: string | null;
   layoutStyle: number;
@@ -1007,6 +1012,8 @@ export function generateRogueliteFloor(
       puddles: [],
       mortars: [],
       debris: [],
+      traps: [],
+      interactives: [],
       trapdoorOpen: false,
       bossName: null,
       layoutStyle: rng.int(0, 39),
@@ -1111,6 +1118,8 @@ export function generateRogueliteFloor(
           puddles: [],
           mortars: [],
           debris: [],
+          traps: [],
+          interactives: [],
           trapdoorOpen: false,
           bossName: null,
           layoutStyle: rng.int(0, 39),
@@ -1322,6 +1331,8 @@ export function generateRogueliteFloor(
       puddles: [],
       mortars: [],
       debris: [],
+      traps: [],
+      interactives: [],
       trapdoorOpen: false,
       bossName: null,
       layoutStyle: 0,
@@ -1397,6 +1408,8 @@ export function generateRogueliteFloor(
       puddles: [],
       mortars: [],
       debris: [],
+      traps: [],
+      interactives: [],
       trapdoorOpen: false,
       bossName: null,
       layoutStyle: 0,
@@ -1446,6 +1459,8 @@ export function generateRogueliteFloor(
         puddles: [],
         mortars: [],
         debris: [],
+        traps: [],
+        interactives: [],
         trapdoorOpen: false,
         bossName: null,
         layoutStyle: 0,
@@ -1664,6 +1679,9 @@ export function generateRogueliteFloor(
         const kind = pickEnemyForRole(floorNumber, 'any', rng);
         room.enemies.push(makeEnemy(nextEntityId++, kind, ex, ey, floorNumber));
       }
+      const chFeat = generateLocationFeatures(zone, room.tiles, rng, () => nextEntityId++, false);
+      room.traps = chFeat.traps;
+      room.interactives = chFeat.interactives;
     } else if (room.type === 'boss') {
       const zonePool = ZONE_BOSS_POOLS[zone].filter(
         (b) => !b.subZoneOnly || b.subZoneOnly === location.subtitle
@@ -1684,6 +1702,9 @@ export function generateRogueliteFloor(
       room.enemies.push(boss);
       room.bossName = boss.name;
       room.shape = '2x1';
+      const bossFeat = generateLocationFeatures(zone, room.tiles, rng, () => nextEntityId++, true);
+      room.traps = bossFeat.traps;
+      room.interactives = bossFeat.interactives;
     } else if (room.type === 'combat') {
       // Weighted ASCII JSON room templates filtered by floor's difficulty range
       const pickedTpl = pickWeightedAsciiTemplate(zone, difficultyRange[0], difficultyRange[1], rng);
@@ -1721,7 +1742,7 @@ export function generateRogueliteFloor(
         room.layoutName = bp.name;
         room.shape = rng.pick(['1x1', '1x1', '1x2', '2x1', 'narrow', 'L-shape'] as RoomShape[]);
         room.difficulty = rng.int(difficultyRange[0], difficultyRange[1]);
-        room.tiles = instantiateTilesFromBlueprint(bp, () => nextEntityId++);
+        room.tiles = instantiateTilesFromBlueprint(bp, () => nextEntityId++, zone);
         room.decorSpots = bp.decorSpots;
 
         const plannedCount = Math.min(bp.enemySpots.length, targetEnemies);
@@ -1796,6 +1817,11 @@ export function generateRogueliteFloor(
           });
         }
       }
+
+      // Generate location-specific traps & interactive props for combat rooms
+      const combatFeat = generateLocationFeatures(zone, room.tiles, rng, () => nextEntityId++, false);
+      room.traps = combatFeat.traps;
+      room.interactives = combatFeat.interactives;
     }
   }
 

@@ -344,6 +344,25 @@ export class TankGameEngine {
     this.touch = { ...this.touch, ...next };
   }
 
+  public triggerPlayerAbility(): void {
+    if (this.state !== 'PLAYING') return;
+    const player = this.tanks.find((t) => t.isPlayer && t.alive);
+    if (!player) return;
+    const spec = getTankClass(player.tankClass);
+    const effSpec =
+      player.effects.mimicClass && (player.effects.mimicTimer ?? 0) > 0
+        ? getTankClass(player.effects.mimicClass)
+        : spec;
+    const isFrozen = (player.effects.frozenTimer ?? 0) > 0;
+    const isStunned = (player.effects.stunTimer ?? 0) > 0;
+    if (effSpec.attackMechanic === 'phase_dash' && (player.dashCooldown ?? 0) <= 0 && !isFrozen && !isStunned) {
+      player.dashTimer = 0.35;
+      player.effects.invulnTimer = 0.35;
+      player.dashCooldown = 2.0;
+      this.spawnRingBurst(player.x, player.y, '#38BDF8', 28);
+    }
+  }
+
   public setHudInsets(topPx: number, bottomPx: number): void {
     this.paddingTop = topPx;
     this.paddingBottom = bottomPx;
@@ -5474,6 +5493,14 @@ export class TankGameEngine {
       playerTankClass: player ? player.tankClass : 'standard',
       playerHp: player ? player.hp : 1,
       playerMaxHp: player ? player.maxHp : 1,
+      playerHasDash: player
+        ? getTankClass(
+            player.effects.mimicClass && (player.effects.mimicTimer ?? 0) > 0
+              ? player.effects.mimicClass
+              : player.tankClass
+          ).attackMechanic === 'phase_dash'
+        : false,
+      playerDashCooldown: player ? Math.max(0, player.dashCooldown ?? 0) : 0,
     });
   }
 }

@@ -1,6 +1,12 @@
 import rawTemplates from './roomTemplates.json';
 import { SeededRng } from './rng';
-import { GRID_ORIGIN_X, GRID_ORIGIN_Y, RoomTile, TILE_SIZE } from './roomLayouts';
+import {
+  GRID_ORIGIN_X,
+  GRID_ORIGIN_Y,
+  pickBiomeMaterialAndShape,
+  RoomTile,
+  TILE_SIZE,
+} from './roomLayouts';
 import { createVoxelWall, VoxelMaterial } from './voxelWalls';
 
 export type RoomShape = '1x1' | '1x2' | '2x1' | 'narrow' | 'L-shape';
@@ -58,7 +64,7 @@ export function pickWeightedAsciiTemplate(
 }
 
 /**
- * Перетворює ASCII-шаблон із roomTemplates.json у живі тайли (з Teardown-вокселями),
+ * Перетворює ASCII-шаблон із roomTemplates.json у живі тайли (з Teardown-вокселями, формами та новими матеріалами),
  * точки спавну ворогів та ящики/бочки.
  */
 export function parseAsciiTemplate(
@@ -68,6 +74,7 @@ export function parseAsciiTemplate(
   const tiles: RoomTile[] = [];
   const enemySpots: Array<{ x: number; y: number }> = [];
   const crateSpots: Array<{ x: number; y: number; barrel: boolean }> = [];
+  const tplSeed = tpl.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
 
   for (let r = 0; r < tpl.grid.length && r < 9; r++) {
     const rowStr = tpl.grid[r];
@@ -79,10 +86,14 @@ export function parseAsciiTemplate(
       const cy = y + TILE_SIZE / 2;
 
       if (ch === 'B' || ch === 'S' || ch === '#') {
-        const material: VoxelMaterial = ch === 'B' ? 'brick' : ch === 'S' ? 'concrete' : 'rebar';
+        const tileKind = ch === '#' ? 'iron' : 'stone';
+        const baseMaterial: VoxelMaterial = ch === 'B' ? 'brick' : ch === 'S' ? 'concrete' : 'rebar';
+        const biomePick = pickBiomeMaterialAndShape(tpl.zone, tileKind, c, r, tplSeed);
+        // Keep ~45% base material for structural identity, ~55% biome functional material + non-cube shape!
+        const material: VoxelMaterial = (c * 13 + r * 7 + tplSeed) % 10 < 5 ? biomePick.material : baseMaterial;
         tiles.push({
           id: nextIdFn(),
-          kind: ch === '#' ? 'iron' : 'stone',
+          kind: tileKind,
           col: c,
           row: r,
           x,
@@ -90,7 +101,7 @@ export function parseAsciiTemplate(
           w: TILE_SIZE,
           h: TILE_SIZE,
           hp: ch === 'B' ? 2 : ch === 'S' ? 4 : 999,
-          voxel: createVoxelWall(material),
+          voxel: createVoxelWall(material, biomePick.shape),
         });
       } else if (ch === 'P') {
         tiles.push({

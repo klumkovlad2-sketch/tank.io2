@@ -45,7 +45,7 @@ import {
   ZONE_BOSS_POOLS,
 } from './rogueliteFloor';
 import { getRogueliteHero, RogueliteHeroId, RogueliteHeroSpec } from './rogueliteHeroes';
-import { GRID_ORIGIN_X, GRID_ORIGIN_Y, RoomTile, TILE_SIZE } from './roomLayouts';
+import { GRID_ORIGIN_X, GRID_ORIGIN_Y, RoomInteractive, RoomTile, TILE_SIZE } from './roomLayouts';
 import { RoomShape } from './roomTemplateLoader';
 import { getTankClass, GraphicsMode, TankClassId, turnTowardAngle } from './tankClasses';
 import { Difficulty, GameState, Particle, FloatingText, RogueliteMapSize, TouchInputState, WallRect } from './types';
@@ -64,7 +64,9 @@ import {
   drawDebrisParticles,
   drawVoxelWall,
   drawVoxelWallShadow,
+  getMaterialDebrisColor,
   hasAnySolidVoxel,
+  VoxelSpecialEvent,
 } from './voxelWalls';
 
 export interface MinimapRoomInfo {
@@ -247,6 +249,7 @@ export interface RogueliteHudSnapshot {
   heroName: string;
   heroPassiveName: string;
   onlySoulHearts: boolean;
+  hasPhaseShift: boolean;
   phaseShiftCooldown: number;
   phaseShiftMaxCooldown: number;
   hasRotatingTurret: boolean;
@@ -293,6 +296,8 @@ interface RgBullet {
   enemyRicochet?: boolean;
   bouncingFloor?: boolean;
   bouncePhase?: number;
+  mirrorSplitDone?: boolean;
+  tpCooldown?: number;
   boomerang?: boolean;
   boomOriginSpeed?: number;
   boomDirX?: number;
@@ -1003,9 +1008,12 @@ export class RogueliteEngine {
     x: number,
     y: number,
     radius: number,
-    power: 'bullet' | 'pierce' | 'blast' | 'concrete_blast'
+    power: 'bullet' | 'pierce' | 'blast' | 'concrete_blast',
+    chainDepth = 0
   ): boolean {
     let anyChanged = false;
+    const triggeredEvents: Array<{ ev: VoxelSpecialEvent; cx: number; cy: number }> = [];
+
     for (let ti = this.room.tiles.length - 1; ti >= 0; ti--) {
       const tile = this.room.tiles[ti];
       if (!tile.voxel) continue;
@@ -1017,7 +1025,8 @@ export class RogueliteEngine {
       ) {
         continue;
       }
-      const { carved, debris } = carveVoxelHole(
+      const mat = tile.voxel.material;
+      const { carved, debris, specialEvent } = carveVoxelHole(
         tile.voxel,
         tile.x,
         tile.y,
@@ -1028,6 +1037,13 @@ export class RogueliteEngine {
         radius,
         power
       );
+      if (specialEvent) {
+        triggeredEvents.push({
+          ev: specialEvent,
+          cx: tile.x + tile.w / 2,
+          cy: tile.y + tile.h / 2,
+        });
+      }
       if (carved > 0) {
         anyChanged = true;
         if (debris.length > 0) {
@@ -1036,12 +1052,7 @@ export class RogueliteEngine {
             this.room.debris.splice(0, this.room.debris.length - 260);
           }
         }
-        const sparkColor =
-          tile.voxel.material === 'brick'
-            ? '#B45309'
-            : tile.voxel.material === 'concrete'
-              ? '#94A3B8'
-              : '#64748B';
+        const sparkColor = getMaterialDebrisColor(mat);
         this.spawnSparks(x, y, sparkColor, Math.min(8, 2 + Math.ceil(carved / 2)));
         if (!hasAnySolidVoxel(tile.voxel)) {
           this.room.tiles.splice(ti, 1);
@@ -1051,7 +1062,110 @@ export class RogueliteEngine {
     if (anyChanged) {
       this.rebuildWalls();
     }
+    if (triggeredEvents.length > 0 && chainDepth < 3) {
+      for (const item of triggeredEvents) {
+        this.handleVoxelSpecialEvent(item.ev, item.cx, item.cy, chainDepth + 1);
+      }
+    }
     return anyChanged;
+  }
+
+  private handleVoxelSpecialEvent(
+    ev: VoxelSpecialEvent,
+    cx: number,
+    cy: number,
+    chainDepth: number
+  ): void {
+    if (ev === 'explode') {
+      soundEngine.playExplosion(true);
+      this.shake(0.24, 5.5);
+      this.stampScorch(cx, cy, 48);
+      this.spawnRing(cx, cy, '#EF4444', 96);
+      this.spawnSparks(cx, cy, '#FDE047', 16);
+      this.floatingTexts.push({
+        x: cx,
+        y: cy - 18,
+        vy: -38,
+        text: 'C4 БУМ!',
+        color: '#EF4444',
+        life: 0.75,
+        maxLife: 0.75,
+        scale: 1.05,
+      });
+      for (const e of [...this.room.enemies]) {
+        if (Math.hypot(e.x - cx, e.y - cy) <= 108 + e.radius) {
+          this.damageEnemy(e, Math.max(8, this.stats.damage * 2.8), '#EF4444', true);
+        }
+      }
+      if (Math.hypot(this.px - cx, this.py - cy) <= 72 + this.pRadius) {
+        this.damagePlayer(1);
+      }
+      this.carveWallsAt(cx, cy, 74, 'blast', chainDepth);
+    } else if (ev === 'cryo_burst') {
+      this.spawnRing(cx, cy, '#38BDF8', 118);
+      this.spawnSparks(cx, cy, '#BAE6FD', 14);
+      this.floatingTexts.push({
+        x: cx,
+        y: cy - 18,
+        vy: -32,
+        text: 'КРІО!',
+        color: '#38BDF8',
+        life: 0.75,
+        maxLife: 0.75,
+        scale: 0.95,
+      });
+      for (const e of this.room.enemies) {
+        if (Math.hypot(e.x - cx, e.y - cy) <= 130 + e.radius) {
+          e.freezeTimer = Math.max(e.freezeTimer, 2.8);
+          this.damageEnemy(e, Math.max(1.5, this.stats.damage * 0.65), '#38BDF8', false);
+        }
+      }
+      // Extinguish fire puddles & flame vents nearby!
+      for (let pi = this.room.puddles.length - 1; pi >= 0; pi--) {
+        const p = this.room.puddles[pi];
+        if (p.kind === 'fire' && Math.hypot(p.x - cx, p.y - cy) <= 145) {
+          this.room.puddles.splice(pi, 1);
+        }
+      }
+      for (const trap of this.room.traps) {
+        if (trap.kind === 'flame_vent' && Math.hypot(trap.x - cx, trap.y - cy) <= 155) {
+          trap.extinguishTimer = 6.5;
+        }
+      }
+    } else if (ev === 'tesla_zap') {
+      let nearest: EnemyState | null = null;
+      let bestDist = 270;
+      for (const e of this.room.enemies) {
+        const d = Math.hypot(e.x - cx, e.y - cy);
+        if (d < bestDist) {
+          bestDist = d;
+          nearest = e;
+        }
+      }
+      this.spawnRing(cx, cy, '#22D3EE', 54);
+      if (nearest) {
+        this.laserBeams.push({
+          x1: cx,
+          y1: cy,
+          x2: nearest.x,
+          y2: nearest.y,
+          color: '#22D3EE',
+          life: 0.22,
+          maxLife: 0.22,
+          width: 5,
+        });
+        this.spawnSparks(nearest.x, nearest.y, '#67E8F9', 10);
+        this.damageEnemy(nearest, Math.max(2.6, this.stats.damage * 1.15), '#22D3EE', true);
+      }
+    } else if (ev === 'glass_shatter') {
+      this.spawnRing(cx, cy, '#BAE6FD', 78);
+      this.spawnSparks(cx, cy, '#E0F2FE', 12);
+      for (const e of [...this.room.enemies]) {
+        if (Math.hypot(e.x - cx, e.y - cy) <= 95 + e.radius) {
+          this.damageEnemy(e, Math.max(1.2, this.stats.damage * 0.55), '#7DD3FC', false);
+        }
+      }
+    }
   }
 
   /**
@@ -1122,6 +1236,42 @@ export class RogueliteEngine {
         if (c.hp <= 0) {
           this.breakCrate(ci);
           changed = true;
+        }
+      }
+    }
+
+    // 1.5. Interactive floor buttons & shootable target dummies
+    for (const inter of this.room.interactives) {
+      if (inter.activated) continue;
+      if (inter.kind === 'floor_button' && Math.hypot(inter.x - x, inter.y - y) <= effRadius + 20) {
+        this.activateFloorButton(inter);
+      } else if (inter.kind === 'target_dummy' && Math.hypot(inter.x - x, inter.y - y) <= effRadius + 20) {
+        inter.hp = (inter.hp ?? 3) - Math.max(1, Math.round(effDmg * 0.5));
+        this.spawnSparks(inter.x, inter.y, '#F59E0B', 6);
+        if ((inter.hp ?? 0) <= 0) {
+          inter.activated = true;
+          this.spawnRing(inter.x, inter.y, '#F59E0B', 54);
+          this.floatingTexts.push({
+            x: inter.x,
+            y: inter.y - 16,
+            vy: -36,
+            text: 'МІШЕНЬ! +ЛУТ',
+            color: '#F59E0B',
+            life: 0.9,
+            maxLife: 0.9,
+            scale: 1,
+          });
+          const reward = this.rng.pick(['coin5', 'key', 'bomb', 'half_heart'] as const);
+          this.room.pickups.push({
+            id: this.nextId++,
+            x: inter.x,
+            y: inter.y,
+            vx: (Math.random() - 0.5) * 40,
+            vy: (Math.random() - 0.5) * 40,
+            kind: reward,
+            bobPhase: 0,
+            age: 0,
+          });
         }
       }
     }
@@ -1817,6 +1967,7 @@ export class RogueliteEngine {
       if (this.katanaSlashes[ki].life <= 0) this.katanaSlashes.splice(ki, 1);
     }
     this.updateEnemies(dt);
+    this.updateRoomTrapsAndInteractives(dt);
     this.updatePuddlesAndMortars(dt);
     this.updateBullets(dt);
     this.updateBombs(dt);
@@ -3500,6 +3651,261 @@ export class RogueliteEngine {
     }
   }
 
+  private activateFloorButton(inter: RoomInteractive): void {
+    if (inter.activated) return;
+    inter.activated = true;
+    soundEngine.playSecretFound();
+    let disabledCount = 0;
+    for (const trap of this.room.traps) {
+      if (!trap.disabled) {
+        trap.disabled = true;
+        disabledCount++;
+        this.spawnRing(trap.x, trap.y, '#22C55E', 36);
+      }
+    }
+    this.spawnRing(inter.x, inter.y, '#22C55E', 46);
+    if (disabledCount > 0) {
+      this.floatingTexts.push({
+        x: inter.x,
+        y: inter.y - 18,
+        vy: -36,
+        text: 'ПАСТКИ ВИМКНЕНО!',
+        color: '#22C55E',
+        life: 1.0,
+        maxLife: 1.0,
+        scale: 1.0,
+      });
+    } else {
+      this.floatingTexts.push({
+        x: inter.x,
+        y: inter.y - 18,
+        vy: -36,
+        text: '+2 МОНЕТИ!',
+        color: '#FACC15',
+        life: 0.9,
+        maxLife: 0.9,
+        scale: 1.0,
+      });
+      for (let i = 0; i < 2; i++) {
+        this.room.pickups.push({
+          id: this.nextId++,
+          x: inter.x + (i === 0 ? -12 : 12),
+          y: inter.y,
+          vx: (i === 0 ? -1 : 1) * 35,
+          vy: -20,
+          kind: 'coin',
+          bobPhase: i,
+          age: 0,
+        });
+      }
+    }
+  }
+
+  private updateRoomTrapsAndInteractives(dt: number): void {
+    // Tick functional voxel cooldowns (e.g., Tesla wall recharge)
+    for (const tile of this.room.tiles) {
+      if (tile.voxel && tile.voxel.effectCooldown && tile.voxel.effectCooldown > 0) {
+        tile.voxel.effectCooldown = Math.max(0, tile.voxel.effectCooldown - dt);
+      }
+    }
+
+    const playerFlying = Boolean(this.stats.flying);
+    const groundMaze = {
+      cols: 1,
+      rows: 1,
+      cellSize: TILE_SIZE,
+      wallThickness: this.floor.wallT,
+      width: this.floor.roomW,
+      height: this.floor.roomH,
+      vertical: [] as boolean[][],
+      horizontal: [] as boolean[][],
+      walls: this.cachedGroundWalls,
+    };
+
+    // 1. Update Interactive Props
+    for (const inter of this.room.interactives) {
+      if (inter.cooldown && inter.cooldown > 0) {
+        inter.cooldown = Math.max(0, inter.cooldown - dt);
+      }
+
+      if (inter.kind === 'floor_button' && !inter.activated) {
+        if (Math.hypot(this.px - inter.x, this.py - inter.y) <= this.pRadius + 18) {
+          this.activateFloorButton(inter);
+        }
+      } else if (inter.kind === 'conveyor') {
+        const pushSpd = 148 * dt;
+        const dx = (inter.dirX ?? 0) * pushSpd;
+        const dy = (inter.dirY ?? 0) * pushSpd;
+        if (
+          !playerFlying &&
+          Math.abs(this.px - inter.x) <= inter.w * 0.56 &&
+          Math.abs(this.py - inter.y) <= inter.h * 0.56
+        ) {
+          const res = resolveCircleWalls(this.px + dx, this.py + dy, this.pRadius, groundMaze);
+          this.px = res.x;
+          this.py = res.y;
+        }
+        for (const e of this.room.enemies) {
+          if (e.flying) continue;
+          if (Math.abs(e.x - inter.x) <= inter.w * 0.56 && Math.abs(e.y - inter.y) <= inter.h * 0.56) {
+            const res = resolveCircleWalls(e.x + dx, e.y + dy, e.radius, groundMaze);
+            e.x = res.x;
+            e.y = res.y;
+          }
+        }
+      } else if (inter.kind === 'teleporter' && inter.pairId && (inter.cooldown ?? 0) <= 0) {
+        if (Math.hypot(this.px - inter.x, this.py - inter.y) <= this.pRadius + 16) {
+          const partner = this.room.interactives.find(
+            (o) => o.kind === 'teleporter' && o.pairId === inter.pairId && o.id !== inter.id
+          );
+          if (partner) {
+            this.spawnRing(inter.x, inter.y, '#A855F7', 42);
+            this.px = partner.x;
+            this.py = partner.y;
+            inter.cooldown = 1.6;
+            partner.cooldown = 1.6;
+            this.spawnRing(partner.x, partner.y, '#C084FC', 46);
+            this.spawnSparks(partner.x, partner.y, '#E879F9', 10);
+            this.floatingTexts.push({
+              x: partner.x,
+              y: partner.y - 22,
+              vy: -30,
+              text: 'ТЕЛЕПОРТ!',
+              color: '#C084FC',
+              life: 0.65,
+              maxLife: 0.65,
+              scale: 0.9,
+            });
+          }
+        }
+      } else if (inter.kind === 'boost_pad' && (inter.cooldown ?? 0) <= 0) {
+        if (Math.hypot(this.px - inter.x, this.py - inter.y) <= this.pRadius + 18) {
+          inter.cooldown = 5.0;
+          this.overdriveTimer = Math.max(this.overdriveTimer, 3.2);
+          this.spawnRing(inter.x, inter.y, '#10B981', 48);
+          this.spawnSparks(this.px, this.py, '#34D399', 10);
+          this.floatingTexts.push({
+            x: inter.x,
+            y: inter.y - 20,
+            vy: -34,
+            text: 'ПРИСКОРЕННЯ!',
+            color: '#10B981',
+            life: 0.85,
+            maxLife: 0.85,
+            scale: 0.95,
+          });
+        }
+      } else if (inter.kind === 'shield_pad' && !inter.activated) {
+        if (Math.hypot(this.px - inter.x, this.py - inter.y) <= this.pRadius + 18) {
+          inter.activated = true;
+          this.pInvuln = Math.max(this.pInvuln, 2.4);
+          this.stats.soulHp = Math.min(16, this.stats.soulHp + 1);
+          this.spawnRing(inter.x, inter.y, '#38BDF8', 54);
+          this.floatingTexts.push({
+            x: inter.x,
+            y: inter.y - 20,
+            vy: -34,
+            text: '+БРОНЯ!',
+            color: '#38BDF8',
+            life: 0.9,
+            maxLife: 0.9,
+            scale: 1.0,
+          });
+        }
+      }
+    }
+
+    // 2. Update Floor & Arena Traps
+    for (const trap of this.room.traps) {
+      if (trap.disabled) continue;
+      if (trap.damageCooldown && trap.damageCooldown > 0) {
+        trap.damageCooldown = Math.max(0, trap.damageCooldown - dt);
+      }
+      if (trap.extinguishTimer && trap.extinguishTimer > 0) {
+        trap.extinguishTimer = Math.max(0, trap.extinguishTimer - dt);
+        continue;
+      }
+      trap.phase = (trap.phase + dt) % Math.max(0.5, trap.period);
+
+      if (trap.kind === 'saw_rail') {
+        const t = 0.5 - 0.5 * Math.cos((trap.phase / trap.period) * Math.PI * 2);
+        const sx = trap.x + ((trap.x2 ?? trap.x) - trap.x) * t;
+        const sy = trap.y + ((trap.y2 ?? trap.y) - trap.y) * t;
+        if (!playerFlying && Math.hypot(this.px - sx, this.py - sy) <= trap.radius + this.pRadius - 3) {
+          this.damagePlayer(1);
+        }
+        if ((trap.damageCooldown ?? 0) <= 0) {
+          for (const e of [...this.room.enemies]) {
+            if (!e.flying && Math.hypot(e.x - sx, e.y - sy) <= trap.radius + e.radius) {
+              this.damageEnemy(e, 2.5, '#F59E0B', false);
+              trap.damageCooldown = 0.4;
+            }
+          }
+        }
+        continue;
+      }
+
+      const activeStart = trap.period - trap.activeWindow;
+      const isActive = trap.phase >= activeStart;
+      if (!isActive) continue;
+
+      if (trap.kind === 'spike_pad') {
+        if (!playerFlying && Math.hypot(this.px - trap.x, this.py - trap.y) <= trap.radius + this.pRadius - 6) {
+          this.damagePlayer(1);
+        }
+        if ((trap.damageCooldown ?? 0) <= 0) {
+          for (const e of [...this.room.enemies]) {
+            if (!e.flying && Math.hypot(e.x - trap.x, e.y - trap.y) <= trap.radius + e.radius - 4) {
+              this.damageEnemy(e, 2.0, '#94A3B8', false);
+              trap.damageCooldown = 0.5;
+            }
+          }
+        }
+      } else if (trap.kind === 'flame_vent') {
+        if (Math.hypot(this.px - trap.x, this.py - trap.y) <= trap.radius + this.pRadius - 5) {
+          this.damagePlayer(1);
+        }
+        if ((trap.damageCooldown ?? 0) <= 0) {
+          for (const e of [...this.room.enemies]) {
+            if (Math.hypot(e.x - trap.x, e.y - trap.y) <= trap.radius + e.radius) {
+              e.burnTimer = Math.max(e.burnTimer, 2.2);
+              this.damageEnemy(e, 1.8, '#F97316', false);
+              trap.damageCooldown = 0.45;
+            }
+          }
+        }
+      } else if (trap.kind === 'laser_beam') {
+        const x2 = trap.x2 ?? trap.x;
+        const y2 = trap.y2 ?? trap.y;
+        const pDistSq = pointToSegmentDistSq(this.px, this.py, trap.x, trap.y, x2, y2);
+        if (pDistSq <= (this.pRadius + 6) * (this.pRadius + 6)) {
+          this.damagePlayer(1);
+        }
+        if ((trap.damageCooldown ?? 0) <= 0) {
+          for (const e of [...this.room.enemies]) {
+            const eDistSq = pointToSegmentDistSq(e.x, e.y, trap.x, trap.y, x2, y2);
+            if (eDistSq <= (e.radius + 6) * (e.radius + 6)) {
+              this.damageEnemy(e, 2.4, '#EF4444', false);
+              trap.damageCooldown = 0.42;
+            }
+          }
+        }
+      } else if (trap.kind === 'tesla_pylon') {
+        if (Math.hypot(this.px - trap.x, this.py - trap.y) <= trap.radius + this.pRadius - 4) {
+          this.damagePlayer(1);
+        }
+        if ((trap.damageCooldown ?? 0) <= 0) {
+          for (const e of [...this.room.enemies]) {
+            if (Math.hypot(e.x - trap.x, e.y - trap.y) <= trap.radius + e.radius) {
+              this.damageEnemy(e, 2.2, '#22D3EE', false);
+              trap.damageCooldown = 0.45;
+            }
+          }
+        }
+      }
+    }
+  }
+
   private updatePuddlesAndMortars(dt: number): void {
     // Hazard puddles (enemy acid/fire + player fire craters & Thermal Shock steam clouds!)
     for (let i = this.room.puddles.length - 1; i >= 0; i--) {
@@ -4329,13 +4735,70 @@ export class RogueliteEngine {
           b.x = hit.x + hit.nx * 0.7;
           b.y = hit.y + hit.ny * 0.7;
           remT *= Math.max(0, 1 - hit.t);
+          const impactX = hit.x - hit.nx * 4;
+          const impactY = hit.y - hit.ny * 4;
+          const hitVoxelTile = this.room.tiles.find(
+            (t) =>
+              Boolean(t.voxel) &&
+              impactX >= t.x - 4 &&
+              impactX <= t.x + t.w + 4 &&
+              impactY >= t.y - 4 &&
+              impactY <= t.y + t.h + 4
+          );
+          const hitMat = hitVoxelTile?.voxel?.material;
+
           this.damageStructuresAt(
-            hit.x - hit.nx * 4,
-            hit.y - hit.ny * 4,
+            impactX,
+            impactY,
             b.colossus ? 34 : b.giant ? 20 : b.pierce ? 16 : Math.max(13, b.radius * 2.5),
             b.colossus ? b.damage * 2.5 : b.damage,
             b.explosive || b.colossus ? 'blast' : b.pierce || b.giant || b.damage >= 5 ? 'pierce' : 'bullet'
           );
+
+          // Functional block impact modifiers: Sandbag absorbs, Rubber super-bounces, Mirror splits!
+          if (hitMat === 'sandbag') {
+            b.bounces = b.maxBounces;
+            this.spawnSparks(hit.x, hit.y, '#D6B88C', 7);
+          } else if (hitMat === 'rubber') {
+            b.maxBounces = Math.max(b.maxBounces, b.bounces + 1);
+            const curSpd = Math.hypot(b.vx, b.vy);
+            if (curSpd > 1 && curSpd < 920) {
+              const boost = Math.min(920 / curSpd, 1.3);
+              b.vx *= boost;
+              b.vy *= boost;
+            }
+            this.spawnRing(hit.x, hit.y, '#FACC15', 24);
+          } else if (hitMat === 'mirror' && !b.mirrorSplitDone && this.bullets.length < this.MAX_BULLETS - 2) {
+            b.maxBounces = Math.max(b.maxBounces, b.bounces + 1);
+            b.mirrorSplitDone = true;
+            const dotM = b.vx * hit.nx + b.vy * hit.ny;
+            const rvx = b.vx - 2 * dotM * hit.nx;
+            const rvy = b.vy - 2 * dotM * hit.ny;
+            const baseAng = Math.atan2(rvy, rvx);
+            const spd = Math.hypot(rvx, rvy);
+            for (const offset of [-0.36, 0.36]) {
+              const ang = baseAng + offset;
+              this.bullets.push({
+                ...b,
+                id: this.nextId++,
+                x: hit.x + hit.nx * 2,
+                y: hit.y + hit.ny * 2,
+                vx: Math.cos(ang) * spd,
+                vy: Math.sin(ang) * spd,
+                bounces: b.bounces + 1,
+                maxBounces: Math.max(b.maxBounces, b.bounces + 2),
+                damage: b.damage * 0.72,
+                hitIds: new Set(),
+                mirrorSplitDone: true,
+                trail: [{ x: hit.x, y: hit.y }],
+              });
+            }
+            this.spawnRing(hit.x, hit.y, '#E879F9', 26);
+            soundEngine.playRicochet(b.bounces + 1);
+            gone = true;
+            break;
+          }
+
           if (b.bounces >= b.maxBounces) {
             this.spawnSparks(hit.x, hit.y, b.color, 5);
             if (b.freeze) {
@@ -4365,6 +4828,30 @@ export class RogueliteEngine {
             });
           }
           soundEngine.playRicochet(b.bounces);
+        }
+      }
+
+      // Bullet warp through linked teleporter pads!
+      if (!gone) {
+        if ((b.tpCooldown ?? 0) > 0) b.tpCooldown = Math.max(0, (b.tpCooldown ?? 0) - dt);
+        else {
+          for (const inter of this.room.interactives) {
+            if (inter.kind !== 'teleporter' || !inter.pairId) continue;
+            if (Math.hypot(b.x - inter.x, b.y - inter.y) <= 22) {
+              const partner = this.room.interactives.find(
+                (o) => o.kind === 'teleporter' && o.pairId === inter.pairId && o.id !== inter.id
+              );
+              if (partner) {
+                b.x = partner.x;
+                b.y = partner.y;
+                b.tpCooldown = 0.45;
+                b.trail = [{ x: b.x, y: b.y }];
+                this.spawnRing(inter.x, inter.y, '#A855F7', 22);
+                this.spawnRing(partner.x, partner.y, '#A855F7', 24);
+                break;
+              }
+            }
+          }
         }
       }
 
@@ -5852,6 +6339,9 @@ export class RogueliteEngine {
     // 4.6. Hazard Puddles (acid & fire) + Telegraphed Mortar Strike Rings
     this.drawPuddlesAndMortars(ctx);
 
+    // 4.65. Biome Interactive Props & Floor Traps (conveyors, teleporters, buttons, spikes, saws, flames, lasers)
+    this.drawRoomTrapsAndInteractives(ctx);
+
     // 5. Hard wall shadows + Crates
     ctx.fillStyle = this.graphicsMode === 'grim' ? 'rgba(2, 6, 23, 0.34)' : 'rgba(15, 23, 42, 0.16)';
     for (const tile of this.room.tiles) {
@@ -6725,6 +7215,288 @@ export class RogueliteEngine {
       ctx.stroke();
     }
     ctx.restore();
+  }
+
+  private drawRoomTrapsAndInteractives(ctx: CanvasRenderingContext2D): void {
+    const now = this.runTime;
+
+    // 1. Interactive Floor Props
+    for (const inter of this.room.interactives) {
+      ctx.save();
+      if (inter.kind === 'conveyor') {
+        const x0 = inter.x - inter.w / 2;
+        const y0 = inter.y - inter.h / 2;
+        ctx.fillStyle = '#1E293B';
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 2;
+        ctx.fillRect(x0, y0, inter.w, inter.h);
+        ctx.strokeRect(x0, y0, inter.w, inter.h);
+
+        // Animated direction chevrons
+        const ang = Math.atan2(inter.dirY ?? 0, inter.dirX ?? 1);
+        ctx.translate(inter.x, inter.y);
+        ctx.rotate(ang);
+        ctx.strokeStyle = '#FACC15';
+        ctx.lineWidth = 2.4;
+        const shift = ((now * 44) % 16) - 8;
+        for (let k = -1; k <= 1; k++) {
+          const cx = k * 14 + shift * 0.6;
+          ctx.beginPath();
+          ctx.moveTo(cx - 5, -9);
+          ctx.lineTo(cx + 4, 0);
+          ctx.lineTo(cx - 5, 9);
+          ctx.stroke();
+        }
+      } else if (inter.kind === 'teleporter') {
+        const ready = (inter.cooldown ?? 0) <= 0;
+        ctx.fillStyle = ready ? 'rgba(168, 85, 247, 0.25)' : 'rgba(71, 85, 105, 0.3)';
+        ctx.strokeStyle = ready ? '#A855F7' : '#64748B';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(inter.x, inter.y, 20, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = ready ? '#E879F9' : '#94A3B8';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(inter.x, inter.y, 11 + Math.sin(now * 6) * 2.5, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (inter.kind === 'boost_pad') {
+        const ready = (inter.cooldown ?? 0) <= 0;
+        ctx.fillStyle = ready ? 'rgba(16, 185, 129, 0.22)' : 'rgba(51, 65, 85, 0.25)';
+        ctx.strokeStyle = ready ? '#10B981' : '#64748B';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.roundRect(inter.x - 20, inter.y - 20, 40, 40, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = ready ? '#34D399' : '#94A3B8';
+        ctx.lineWidth = 2.6;
+        for (const dy of [-5, 5]) {
+          ctx.beginPath();
+          ctx.moveTo(inter.x - 8, inter.y + dy + 4);
+          ctx.lineTo(inter.x, inter.y + dy - 4);
+          ctx.lineTo(inter.x + 8, inter.y + dy + 4);
+          ctx.stroke();
+        }
+      } else if (inter.kind === 'shield_pad') {
+        const ready = !inter.activated;
+        ctx.fillStyle = ready ? 'rgba(56, 189, 248, 0.22)' : 'rgba(51, 65, 85, 0.2)';
+        ctx.strokeStyle = ready ? '#38BDF8' : '#475569';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(inter.x, inter.y, 19, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        if (ready) {
+          ctx.strokeStyle = '#BAE6FD';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(inter.x, inter.y - 9);
+          ctx.lineTo(inter.x + 8, inter.y - 4);
+          ctx.lineTo(inter.x + 6, inter.y + 6);
+          ctx.lineTo(inter.x, inter.y + 10);
+          ctx.lineTo(inter.x - 6, inter.y + 6);
+          ctx.lineTo(inter.x - 8, inter.y - 4);
+          ctx.closePath();
+          ctx.stroke();
+        }
+      } else if (inter.kind === 'floor_button') {
+        const pressed = Boolean(inter.activated);
+        ctx.fillStyle = '#334155';
+        ctx.strokeStyle = '#0F172A';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(inter.x - 16, inter.y - 16, 32, 32, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = pressed ? '#22C55E' : '#EF4444';
+        ctx.beginPath();
+        ctx.arc(inter.x, inter.y, pressed ? 8 : 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      } else if (inter.kind === 'target_dummy' && !inter.activated) {
+        ctx.fillStyle = '#F8FAFC';
+        ctx.strokeStyle = '#DC2626';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(inter.x, inter.y, 16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = '#DC2626';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(inter.x, inter.y, 9, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#DC2626';
+        ctx.beginPath();
+        ctx.arc(inter.x, inter.y, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 2. Floor & Arena Traps
+    for (const trap of this.room.traps) {
+      ctx.save();
+      const activeStart = trap.period - trap.activeWindow;
+      const isTelegraph = !trap.disabled && !(trap.extinguishTimer && trap.extinguishTimer > 0) && trap.phase >= activeStart - 0.55 && trap.phase < activeStart;
+      const isActive = !trap.disabled && !(trap.extinguishTimer && trap.extinguishTimer > 0) && trap.phase >= activeStart;
+
+      if (trap.kind === 'spike_pad') {
+        ctx.fillStyle = trap.disabled ? '#334155' : isActive ? '#7F1D1D' : isTelegraph ? '#92400E' : '#1E293B';
+        ctx.strokeStyle = '#0F172A';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(trap.x - trap.radius, trap.y - trap.radius, trap.radius * 2, trap.radius * 2, 5);
+        ctx.fill();
+        ctx.stroke();
+        // Spike holes or spikes
+        for (const ox of [-11, 0, 11]) {
+          for (const oy of [-11, 0, 11]) {
+            if (isActive) {
+              ctx.fillStyle = '#E2E8F0';
+              ctx.beginPath();
+              ctx.moveTo(trap.x + ox, trap.y + oy - 5);
+              ctx.lineTo(trap.x + ox + 4, trap.y + oy + 4);
+              ctx.lineTo(trap.x + ox - 4, trap.y + oy + 4);
+              ctx.closePath();
+              ctx.fill();
+            } else {
+              ctx.fillStyle = isTelegraph ? '#FBBF24' : '#0F172A';
+              ctx.beginPath();
+              ctx.arc(trap.x + ox, trap.y + oy, 2.5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        }
+      } else if (trap.kind === 'saw_rail') {
+        const x2 = trap.x2 ?? trap.x;
+        const y2 = trap.y2 ?? trap.y;
+        // Rail track
+        ctx.strokeStyle = '#0F172A';
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.moveTo(trap.x, trap.y);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.strokeStyle = trap.disabled ? '#475569' : '#64748B';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        const t = 0.5 - 0.5 * Math.cos((trap.phase / Math.max(0.5, trap.period)) * Math.PI * 2);
+        const sx = trap.x + (x2 - trap.x) * t;
+        const sy = trap.y + (y2 - trap.y) * t;
+        ctx.translate(sx, sy);
+        if (!trap.disabled) ctx.rotate(now * 10);
+        ctx.fillStyle = trap.disabled ? '#64748B' : '#CBD5E1';
+        ctx.strokeStyle = '#0F172A';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        const teeth = 10;
+        for (let i = 0; i < teeth * 2; i++) {
+          const r = i % 2 === 0 ? trap.radius : trap.radius - 5;
+          const a = (i / (teeth * 2)) * Math.PI * 2;
+          if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = trap.disabled ? '#334155' : '#DC2626';
+        ctx.beginPath();
+        ctx.arc(0, 0, 5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (trap.kind === 'flame_vent') {
+        ctx.fillStyle = '#1E293B';
+        ctx.strokeStyle = trap.extinguishTimer && trap.extinguishTimer > 0 ? '#38BDF8' : isActive ? '#F97316' : '#475569';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(trap.x, trap.y, 18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        if (isTelegraph) {
+          ctx.fillStyle = 'rgba(249, 115, 22, 0.35)';
+          ctx.beginPath();
+          ctx.arc(trap.x, trap.y, trap.radius * 0.75, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (isActive) {
+          const g = ctx.createRadialGradient(trap.x, trap.y, 4, trap.x, trap.y, trap.radius);
+          g.addColorStop(0, '#FEF08A');
+          g.addColorStop(0.5, 'rgba(249, 115, 22, 0.85)');
+          g.addColorStop(1, 'rgba(220, 38, 38, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(trap.x, trap.y, trap.radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (trap.kind === 'laser_beam') {
+        const x2 = trap.x2 ?? trap.x;
+        const y2 = trap.y2 ?? trap.y;
+        // Emitters
+        for (const [ex, ey] of [[trap.x, trap.y], [x2, y2]]) {
+          ctx.fillStyle = '#334155';
+          ctx.strokeStyle = '#0F172A';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(ex, ey, 9, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = trap.disabled ? '#475569' : isActive ? '#EF4444' : '#F59E0B';
+          ctx.beginPath();
+          ctx.arc(ex, ey, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (isTelegraph) {
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.6)';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([6, 6]);
+          ctx.beginPath();
+          ctx.moveTo(trap.x, trap.y);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else if (isActive) {
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.45)';
+          ctx.lineWidth = 12;
+          ctx.beginPath();
+          ctx.moveTo(trap.x, trap.y);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+          ctx.strokeStyle = '#FEF2F2';
+          ctx.lineWidth = 4;
+          ctx.stroke();
+        }
+      } else if (trap.kind === 'tesla_pylon') {
+        ctx.fillStyle = '#1E293B';
+        ctx.strokeStyle = trap.disabled ? '#475569' : '#22D3EE';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(trap.x, trap.y, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        if (isTelegraph) {
+          ctx.strokeStyle = 'rgba(34, 211, 238, 0.55)';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([5, 5]);
+          ctx.beginPath();
+          ctx.arc(trap.x, trap.y, trap.radius, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else if (isActive) {
+          ctx.fillStyle = 'rgba(34, 211, 238, 0.24)';
+          ctx.strokeStyle = '#67E8F9';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(trap.x, trap.y, trap.radius, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
   }
 
   private drawPuddlesAndMortars(ctx: CanvasRenderingContext2D): void {
@@ -8001,6 +8773,7 @@ export class RogueliteEngine {
       heroName: hero.name,
       heroPassiveName: hero.passiveName,
       onlySoulHearts: hero.onlySoulHearts,
+      hasPhaseShift: Boolean(this.getHero().phaseShift),
       phaseShiftCooldown: this.phaseShiftCooldown,
       phaseShiftMaxCooldown: this.PHASE_SHIFT_CD,
       activeSynergies: [...this.activeSynergies],

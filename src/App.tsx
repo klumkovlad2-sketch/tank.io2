@@ -1095,6 +1095,49 @@ export default function App() {
         onChangeLayout={handleChangeMobileLayout}
         onExitEdit={() => setMobileEditMode(false)}
         onUpdate={handleTouchInput}
+        // Draft Arena Shield
+        showShieldButton={activeEngineKind === 'draft' && Boolean(draftHud?.localTank?.alive)}
+        shieldActive={Boolean(draftHud?.localTank?.blockActive)}
+        shieldReady={(draftHud?.localTank?.blockCharges ?? 0) > 0}
+        shieldCooldown={draftHud?.localTank?.blockCooldown ?? 0}
+        shieldCharges={draftHud?.localTank?.blockCharges ?? 0}
+        shieldMaxCharges={draftHud?.localTank?.blockMaxCharges ?? 1}
+        onTriggerShield={() => draftEngineRef.current?.triggerLocalShield()}
+        // Draft Arena Reload
+        showReloadButton={activeEngineKind === 'draft' && Boolean(draftHud?.localTank?.alive)}
+        ammo={draftHud?.localTank?.ammo ?? 0}
+        maxAmmo={draftHud?.localTank?.maxAmmo ?? 3}
+        reloading={Boolean(draftHud?.localTank?.reloading)}
+        reloadProgress={draftHud?.localTank?.reloadProgress ?? 1}
+        onTriggerReload={() => draftEngineRef.current?.triggerLocalReload()}
+        // Dash / Phase Shift / Blink across all 3 engines
+        showDashButton={
+          (activeEngineKind === 'draft' &&
+            Boolean(draftHud?.localTank?.alive) &&
+            Boolean(draftHud?.localTank?.hasDash)) ||
+          (activeEngineKind === 'roguelite' && Boolean(rgHud?.hasPhaseShift)) ||
+          (activeEngineKind === 'classic' && Boolean(hud?.playerAlive) && Boolean(hud?.playerHasDash))
+        }
+        dashReady={
+          activeEngineKind === 'draft'
+            ? (draftHud?.localTank?.abilityCooldown ?? 0) <= 0
+            : activeEngineKind === 'roguelite'
+            ? (rgHud?.phaseShiftCooldown ?? 0) <= 0
+            : (hud?.playerDashCooldown ?? 0) <= 0
+        }
+        dashCooldown={
+          activeEngineKind === 'draft'
+            ? draftHud?.localTank?.abilityCooldown ?? 0
+            : activeEngineKind === 'roguelite'
+            ? rgHud?.phaseShiftCooldown ?? 0
+            : hud?.playerDashCooldown ?? 0
+        }
+        onTriggerDash={() => {
+          if (activeEngineKind === 'draft') draftEngineRef.current?.triggerLocalAbility();
+          else if (activeEngineKind === 'roguelite') rogueEngineRef.current?.triggerPhaseShift();
+          else classicEngineRef.current?.triggerPlayerAbility();
+        }}
+        // Roguelite Bomb, Active, Consumable
         showBombButton={activeEngineKind === 'roguelite'}
         bombCount={rgHud?.bombs ?? 0}
         onDropBomb={() => rogueEngineRef.current?.dropBomb()}
@@ -1103,7 +1146,12 @@ export default function App() {
           Boolean(rgHud?.activeItem) &&
           (rgHud?.activeCharges ?? 0) >= (rgHud?.activeItem?.maxCharges ?? 1)
         }
+        activeCharges={rgHud?.activeCharges ?? 0}
+        activeMaxCharges={rgHud?.activeItem?.maxCharges ?? 1}
         onUseActive={() => rogueEngineRef.current?.useActiveItem()}
+        showConsumableButton={activeEngineKind === 'roguelite' && Boolean(rgHud?.consumable)}
+        consumableName={rgHud?.consumable?.name ?? null}
+        onUseConsumable={() => rogueEngineRef.current?.useConsumable()}
       />
 
       {/* Classic Pause / Game Over */}

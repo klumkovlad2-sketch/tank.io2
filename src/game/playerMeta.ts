@@ -72,7 +72,15 @@ export interface MobileControlSlot {
   scale: number; // 0.7..1.4
 }
 
-export type MobileControlKey = 'move' | 'aim' | 'bomb' | 'active';
+export type MobileControlKey =
+  | 'move'
+  | 'aim'
+  | 'shield'
+  | 'reload'
+  | 'dash'
+  | 'bomb'
+  | 'active'
+  | 'consumable';
 
 export type MobileLayoutConfig = Record<MobileControlKey, MobileControlSlot>;
 
@@ -128,10 +136,14 @@ export const DEFAULT_CUSTOM_TANK: CustomTankDesign = {
 };
 
 export const DEFAULT_MOBILE_LAYOUT: MobileLayoutConfig = {
-  move: { xPct: 12, yPct: 80, scale: 1 },
-  aim: { xPct: 88, yPct: 80, scale: 1 },
-  bomb: { xPct: 75, yPct: 84, scale: 1 },
-  active: { xPct: 75, yPct: 67, scale: 0.95 },
+  move: { xPct: 12, yPct: 79, scale: 1 },
+  aim: { xPct: 88, yPct: 79, scale: 1 },
+  shield: { xPct: 74, yPct: 84, scale: 1 },
+  reload: { xPct: 75, yPct: 64, scale: 0.92 },
+  dash: { xPct: 26, yPct: 84, scale: 0.95 },
+  bomb: { xPct: 74, yPct: 84, scale: 1 },
+  active: { xPct: 75, yPct: 65, scale: 0.95 },
+  consumable: { xPct: 88, yPct: 56, scale: 0.9 },
 };
 
 export function loadPlayerProfile(): PlayerProfile {
@@ -233,8 +245,12 @@ export function loadMobileLayout(): MobileLayoutConfig {
     return {
       move: { ...DEFAULT_MOBILE_LAYOUT.move, ...(p.move ?? {}) },
       aim: { ...DEFAULT_MOBILE_LAYOUT.aim, ...(p.aim ?? {}) },
+      shield: { ...DEFAULT_MOBILE_LAYOUT.shield, ...(p.shield ?? {}) },
+      reload: { ...DEFAULT_MOBILE_LAYOUT.reload, ...(p.reload ?? {}) },
+      dash: { ...DEFAULT_MOBILE_LAYOUT.dash, ...(p.dash ?? {}) },
       bomb: { ...DEFAULT_MOBILE_LAYOUT.bomb, ...(p.bomb ?? {}) },
       active: { ...DEFAULT_MOBILE_LAYOUT.active, ...(p.active ?? {}) },
+      consumable: { ...DEFAULT_MOBILE_LAYOUT.consumable, ...(p.consumable ?? {}) },
     };
   } catch {
     return DEFAULT_MOBILE_LAYOUT;
